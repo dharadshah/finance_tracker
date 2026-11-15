@@ -23,6 +23,7 @@ const navGroups = [
       { path: '/mutual-funds', label: 'Mutual Funds' },
       { path: '/mf-investment', label: 'Investment Tracker' },
       { path: '/rebalance', label: 'Rebalance' },
+      { path: '/mf-portfolio-analysis', label: 'MF Portfolio Analysis' },
       { path: '/mf-analysis', label: 'MF Analysis' },
     ],
   },
@@ -35,6 +36,7 @@ const navGroups = [
   {
     label: null,
     items: [{ path: '/stocks', label: 'Stocks' },
+            { path: '/stock-analysis', label: 'Stock Analysis' },
             { path: '/stock-reinvestment', label: 'Stock Reinvestment' }
           ],  
   },

@@ -26,6 +26,10 @@ class CorporateActionEvent:
     def is_demerger(self) -> bool:
         return self.action_type == CorporateActionType.DEMERGER
 
+    @property
+    def is_merger(self) -> bool:
+        return self.action_type == CorporateActionType.MERGER
+
 
 def load_corporate_actions(session: Session) -> list[CorporateActionEvent]:
     rows = session.execute(

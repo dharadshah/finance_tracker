@@ -314,3 +314,21 @@ def test_demerger_credits_new_shares_and_splits_cost(service, write_csv, session
     assert qty == Decimal("16")
     assert round(qty * avg, 2) == round(Decimal(16 * 400) * Decimal("0.8649"), 2)
     assert ("ITCHOTELS", "NSE") not in h   # 1.6 entitled, 1 credited, 1 sold
+
+
+def test_merger_converts_whole_shares_and_renames(service, write_csv, session_factory):
+    from datetime import date as _date
+    add_action(session_factory, symbol="HDFC", old_isin="INE001A01036", new_isin="INE040A01034",
+               new_symbol="HDFCBANK", action_type="merger", ex_date=_date(2023, 7, 13),
+               multiplier=Decimal("1.68"))
+    s = service.import_files([write_csv("hdfc.csv", [
+        row("HDFC", "2022-10-03", "NSE", "buy", 6, 2500, "1", isin="INE001A01036"),
+        row("HDFCBANK", "2024-12-06", "NSE", "buy", 1, 1800, "2", isin="INE040A01034"),
+    ])], account_id=11)
+    assert s.success and not s.warnings
+    h = holdings(session_factory)
+    assert ("HDFC", "NSE") not in h
+    qty, avg = h[("HDFCBANK", "NSE")]
+    # 6 x 1.68 = 10.08 -> 10 shares; cost of the 0.08 fraction goes with the cash
+    assert qty == Decimal("11")
+    assert round(qty * avg, 2) == round(Decimal(6 * 2500) * Decimal(10) / Decimal("10.08") + 1800, 2)

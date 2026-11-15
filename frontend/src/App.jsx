@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import Layout from './components/Layout'
 import AccountsPage from './pages/accounts/AccountsPage'
@@ -15,9 +16,14 @@ import RebalancePage from './pages/mutualfunds/RebalancePage'
 import MFAnalysisPage from './pages/mutualfunds/MFAnalysisPage'
 import StockReinvestmentPage from './pages/stocks/StockReinvestmentPage'
 
+// Loaded on demand: these pages pull in Plotly (several MB)
+const StockAnalysisPage = lazy(() => import('./pages/analysis/StockAnalysisPage'))
+const MFPortfolioAnalysisPage = lazy(() => import('./pages/analysis/MFPortfolioAnalysisPage'))
+
 export default function App() {
   return (
     <Layout>
+      <Suspense fallback={<div className="text-sm text-gray-500">Loading...</div>}>
       <Routes>
         <Route path="/" element={<AccountsPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
@@ -33,7 +39,10 @@ export default function App() {
         <Route path="/speedforce" element={<SpeedForcePage />} />
         <Route path="/rebalance" element={<RebalancePage />} />
         <Route path="/mf-analysis" element={<MFAnalysisPage />} />
+        <Route path="/mf-portfolio-analysis" element={<MFPortfolioAnalysisPage />} />
+        <Route path="/stock-analysis" element={<StockAnalysisPage />} />
       </Routes>
+      </Suspense>
     </Layout>
   )
 }

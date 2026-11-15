@@ -343,12 +343,19 @@ class StockImportService:
             StockImportService._apply_demerger(holdings, h, action)
             return
         h["quantity"] *= action.multiplier
+        if action.is_merger:
+            # Only whole shares convert; the cost of the fraction goes with the cash
+            whole = h["quantity"].to_integral_value(rounding=ROUND_FLOOR)
+            h["cost"] = h["cost"] * whole / h["quantity"] if h["quantity"] else Decimal("0")
+            h["quantity"] = whole
         if not action.new_isin or action.new_isin == action.old_isin:
             return
         del holdings[action.old_isin]
         target = holdings.get(action.new_isin)
         if target is None:
             h["isins"].add(action.new_isin)
+            if action.new_symbol:
+                h["symbol"] = action.new_symbol
             holdings[action.new_isin] = h
         else:
             target["quantity"] += h["quantity"]

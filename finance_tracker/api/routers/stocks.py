@@ -334,6 +334,8 @@ def create_corporate_action(payload: CorporateActionIn):
     """Record a split, bonus or ISIN change, then rebuild stock holdings."""
     if payload.multiplier <= 0:
         raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_MULTIPLIER)
+    if payload.action_type == CorporateActionType.MERGER and not (payload.new_isin and payload.new_symbol):
+        raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_MERGER)
     if payload.action_type == CorporateActionType.DEMERGER and not (
         payload.new_isin and payload.new_symbol
         and payload.cost_share is not None and 0 < payload.cost_share < 1

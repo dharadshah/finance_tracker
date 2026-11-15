@@ -10,18 +10,33 @@ class CorporateActionType:
     ISIN_CHANGE     = "isin_change"
     # Shares of a new company are credited; part of the parent's cost moves to them
     DEMERGER        = "demerger"
+    # The company is absorbed into another: shares convert at the multiplier,
+    # fractions are paid in cash, cost carries over
+    MERGER          = "merger"
 
-    ALL = (SPLIT, BONUS, SPLIT_AND_BONUS, ISIN_CHANGE, DEMERGER)
+    ALL = (SPLIT, BONUS, SPLIT_AND_BONUS, ISIN_CHANGE, DEMERGER, MERGER)
 
 
 # Verified actions for stocks in the Zerodha account. Seeded by
 # scripts/seed_corporate_actions.py.
 # - split / bonus / isin_change: multiplier = shares held after the ex-date for
 #   each share held before it; total cost is unchanged.
+# - merger: multiplier = shares of the acquirer per share held; whole shares
+#   only (fractions paid in cash); new_isin / new_symbol = the acquirer.
 # - demerger: multiplier = new-company shares per parent share (fractions are
 #   paid in cash); cost_share = fraction of the parent's cost that moves to the
 #   new company, as published by the company.
 KNOWN_CORPORATE_ACTIONS = (
+    {
+        "symbol": "HDFC", "old_isin": "INE001A01036", "new_isin": "INE040A01034", "new_symbol": "HDFCBANK",
+        "ex_date": date(2023, 7, 13), "action_type": CorporateActionType.MERGER, "multiplier": "1.68",
+        "notes": "HDFC Ltd merged into HDFC Bank: 42 HDFCBANK shares per 25 HDFC (fractions paid in cash).",
+    },
+    {
+        "symbol": "TATAMTRDVR", "old_isin": "IN9155A01020", "new_isin": "INE155A01022", "new_symbol": "TATAMOTORS",
+        "ex_date": date(2024, 9, 1), "action_type": CorporateActionType.MERGER, "multiplier": "0.7",
+        "notes": "Tata Motors DVR shares converted: 7 ordinary shares per 10 DVR (fractions paid in cash).",
+    },
     {
         "symbol": "TATASTEEL", "old_isin": "INE081A01012", "new_isin": "INE081A01020",
         "ex_date": date(2022, 7, 28), "action_type": CorporateActionType.SPLIT, "multiplier": "10",
@@ -66,6 +81,7 @@ class CorporateActionMessages:
     NOT_FOUND       = "Corporate action {action_id} was not found."
     DUPLICATE       = "A corporate action for ISIN {isin} on {ex_date} already exists."
     BAD_MULTIPLIER  = "multiplier must be greater than zero."
+    BAD_MERGER      = "A merger needs new_isin and new_symbol (the acquiring company)."
     BAD_DEMERGER    = "A demerger needs new_isin, new_symbol and cost_share between 0 and 1."
     UNLINKED_ISINS  = (
         "{symbol} was traded under more than one ISIN ({isins}). This usually means a split, "

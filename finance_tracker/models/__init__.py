@@ -8,6 +8,7 @@ from finance_tracker.models.alternative_investment import AlternativeInvestment,
 from finance_tracker.models.fund_metadata import FundMetadata
 from finance_tracker.models.user_profile import UserProfile
 from finance_tracker.models.corporate_action import StockCorporateAction
+from finance_tracker.models.market_data import MarketSeries, MarketPriceHistory, MarketSplitEvent
 
 __all__ = [
     "Account", "AccountType",
@@ -20,5 +21,6 @@ __all__ = [
     "FundMetadata",
     "UserProfile",
     "StockCorporateAction",
+    "MarketSeries", "MarketPriceHistory", "MarketSplitEvent",
 
 ]
