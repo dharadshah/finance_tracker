@@ -1,6 +1,7 @@
 export const ADVISOR_API = {
   SNAPSHOT: '/mf/advisor/snapshot',
   CHAT: '/mf/advisor/chat',
+  STOCK_CHAT: '/stocks/advisor/chat',
 }
 
 export const ADVISOR_ROLES = {
@@ -20,6 +21,34 @@ export const SUGGESTED_QUESTIONS = [
   'Should I wait for any units to turn long term before selling?',
   'Where should I put new monthly SIP money given my gaps?',
 ]
+
+export const STOCK_SUGGESTED_QUESTIONS = [
+  'Which of my stocks have trailed the Nifty 50 for years, and what should I do with them?',
+  'I have too many small positions. Which ones should I consolidate or exit?',
+  'I need Rs 1 lakh. Which shares should I sell to keep tax lowest?',
+  'Which lots turn long term soon, and should I wait before selling them?',
+  'Is my stock portfolio too concentrated in any holding or sector ETF?',
+  'Would a Nifty 50 index fund serve me better than some of these stocks?',
+]
+
+export const ANALYSIS_PAGE_SUGGESTED_QUESTIONS = [
+  'Summarise what this analysis page says about my funds in five points.',
+  'Which fund categories trail the Nifty 50 the most, and what should I do about them?',
+  'Which funds should I consolidate, keeping tax in mind?',
+  'How much LTCG exemption is left this year, and how should I use it?',
+  'Which units turn long term in the next 90 days?',
+  'Are my Regular plan funds worth switching to Direct now?',
+]
+
+export const ANALYSIS_CHAT_LABELS = {
+  OPEN: 'Ask the advisor',
+  CLOSE: 'Close',
+  STOCK_TITLE: 'Stock advisor',
+  STOCK_SUBTITLE: 'Answers use everything on this page: holdings, returns vs the Nifty 50, moves and capital gains',
+  STOCK_PLACEHOLDER: 'Ask about your stocks, tax or what to do next. Enter to send, Shift+Enter for a new line.',
+  FUND_TITLE: 'Mutual fund advisor',
+  FUND_SUBTITLE: 'Answers use this page plus your tax lots, allocation and risk profile (same advisor as MF Analysis)',
+}
 
 export const ADVISOR_LABELS = {
   PAGE_TITLE: 'Mutual Fund Analysis',

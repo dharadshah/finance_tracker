@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from finance_tracker.constants.advisor_chat import DEFAULT_OWNER, ChatRole
+from finance_tracker.constants.portfolio_analysis import Benchmark
 from finance_tracker.constants.tax_rules import TaxClass
 from finance_tracker.services.advisor_chat_service import (
     AdvisorChatService,
@@ -34,8 +35,9 @@ class ChatMessageIn(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    owner:    str = DEFAULT_OWNER
-    messages: list[ChatMessageIn]
+    owner:     str = DEFAULT_OWNER
+    messages:  list[ChatMessageIn]
+    benchmark: str = Field(Benchmark.TOTAL, pattern=f"^({'|'.join(Benchmark.ALL)})$")
 
 
 class ChatResponse(BaseModel):
@@ -175,14 +177,14 @@ def get_snapshot(owner: str = DEFAULT_OWNER):
 @router.get("/context", response_model=str)
 def get_context(owner: str = DEFAULT_OWNER):
     """The exact portfolio text the advisor sees. Useful for checking the numbers."""
-    return AdvisorChatService().snapshot(owner).context
+    return AdvisorChatService().build_context(owner) or ""
 
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest):
     history = [ChatTurn(role=m.role, content=m.content) for m in request.messages]
     try:
-        result = AdvisorChatService().chat(request.owner, history)
+        result = AdvisorChatService().chat(request.owner, history, request.benchmark)
     except AdvisorError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except AdvisorUnavailableError as exc:

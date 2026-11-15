@@ -1,9 +1,14 @@
 """
-Mutual fund advisor chat.
+Advisor chats (Groq).
 
-Each request rebuilds the portfolio context from the database (holdings,
-allocation, FIFO tax lots), puts it in the system prompt and sends the chat
-history to Groq. The server keeps no chat state; the page sends the history.
+- AdvisorChatService: mutual funds. Context = holdings, allocation and FIFO
+  tax lots (AdvisorContextBuilder) plus everything the MF Portfolio Analysis
+  page shows (returns vs the Nifty 50, moves, categories, capital gains).
+- StockAdvisorChatService: Zerodha stocks. Context = everything the Stock
+  Analysis page shows plus the risk profile.
+
+Each request rebuilds the context from the database. The server keeps no chat
+state; the page sends the history.
 """
 
 import logging
@@ -22,9 +27,11 @@ from finance_tracker.constants.advisor_chat import (
     ADVISOR_TEMPERATURE,
     MAX_HISTORY_MESSAGES,
     MAX_USER_MESSAGE_CHARS,
+    STOCK_ADVISOR_SYSTEM_PROMPT,
     AdvisorMessages,
     ChatRole,
 )
+from finance_tracker.constants.portfolio_analysis import Benchmark
 from finance_tracker.constants.tax_rules import (
     ASSUMED_SLAB_RATE,
     EQUITY_LTCG_RATE,
@@ -39,6 +46,8 @@ from finance_tracker.services.advisor_context_builder import (
     InvestorProfile,
     rs,
 )
+from finance_tracker.services.analysis_context_formatter import AnalysisContextFormatter
+from finance_tracker.services.portfolio_analytics import AssetType, PortfolioAnalysisService
 from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis, PortfolioAnalyzer
 from finance_tracker.services.tax_lot_calculator import PortfolioTaxSummary, TaxLotCalculator
 
@@ -73,51 +82,55 @@ class AdvisorReply:
     generated_at: datetime
 
 
-class AdvisorChatService:
+def _tax_placeholders() -> dict:
+    return {
+        "equity_ltcg": f"{EQUITY_LTCG_RATE * 100:.1f}",
+        "equity_stcg": f"{EQUITY_STCG_RATE * 100:.0f}",
+        "non_equity_ltcg": f"{NON_EQUITY_LTCG_RATE * 100:.1f}",
+        "exemption": rs(LTCG_ANNUAL_EXEMPTION).replace("Rs ", ""),
+        "slab": f"{ASSUMED_SLAB_RATE * 100:.0f}",
+    }
 
-    def __init__(
-        self,
-        analyzer: PortfolioAnalyzer | None = None,
-        tax_calculator: TaxLotCalculator | None = None,
-        context_builder: AdvisorContextBuilder | None = None,
-        client: Groq | None = None,
-    ):
-        self._analyzer = analyzer or PortfolioAnalyzer()
-        self._tax_calculator = tax_calculator or TaxLotCalculator()
-        self._context_builder = context_builder or AdvisorContextBuilder()
+
+# ------------------------------------------------------------------
+# Shared base
+# ------------------------------------------------------------------
+
+class BaseAdvisorChat:
+    """Validation, the Groq call and profile loading shared by both advisors."""
+
+    PROMPT: str = ""
+    NO_HOLDINGS_MESSAGE: str = AdvisorMessages.NO_HOLDINGS
+
+    def __init__(self, client: Groq | None = None,
+                 analysis_service: PortfolioAnalysisService | None = None,
+                 analysis_formatter: AnalysisContextFormatter | None = None):
         self._client = client
+        self._analysis = analysis_service or PortfolioAnalysisService()
+        self._formatter = analysis_formatter or AnalysisContextFormatter()
 
-    # ------------------------------------------------------------------
-    # Public
-    # ------------------------------------------------------------------
-
-    def snapshot(self, owner: str) -> AdvisorSnapshot:
-        analysis = self._analyzer.analyze(owner)
-        nav_by_holding = {
-            (h.folio_number, h.scheme_name): h.current_nav for h in analysis.holdings
-        }
-        tax = self._tax_calculator.calculate(nav_by_holding)
-        context = self._context_builder.build(analysis, tax, self._load_profile(owner))
-        return AdvisorSnapshot(analysis=analysis, tax=tax, context=context)
-
-    def chat(self, owner: str, history: list[ChatTurn]) -> AdvisorReply:
+    def chat(self, owner: str, history: list[ChatTurn], benchmark: str = Benchmark.TOTAL) -> AdvisorReply:
         self._validate(history)
-        snap = self.snapshot(owner)
-        if not snap.analysis.holdings:
-            raise AdvisorError(AdvisorMessages.NO_HOLDINGS.format(owner=owner))
+        context = self.build_context(owner, benchmark)
+        if context is None:
+            raise AdvisorError(self.NO_HOLDINGS_MESSAGE.format(owner=owner))
 
-        messages = [{"role": ChatRole.SYSTEM, "content": self._system_prompt(owner, snap.context)}]
-        messages += [
-            {"role": t.role, "content": t.content.strip()}
-            for t in history[-MAX_HISTORY_MESSAGES:]
-        ]
-
+        system = self.PROMPT.format(owner=owner, context=context, **_tax_placeholders())
+        messages = [{"role": ChatRole.SYSTEM, "content": system}]
+        messages += [{"role": t.role, "content": t.content.strip()} for t in history[-MAX_HISTORY_MESSAGES:]]
         reply = self._call_llm(messages)
         return AdvisorReply(reply=reply, model=ADVISOR_MODEL, generated_at=datetime.now())
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
+    def build_context(self, owner: str, benchmark: str) -> str | None:
+        """Plain-text portfolio context, or None when there are no holdings."""
+        raise NotImplementedError
+
+    def _analysis_page(self, asset: str, owner: str, benchmark: str) -> dict | None:
+        try:
+            return self._analysis.analyze(asset, owner, benchmark)
+        except Exception as exc:
+            logger.warning("Analysis page data failed for %s: %s", asset, exc)
+            return None
 
     @staticmethod
     def _validate(history: list[ChatTurn]) -> None:
@@ -127,18 +140,6 @@ class AdvisorChatService:
             raise AdvisorError(AdvisorMessages.LAST_MUST_BE_USER)
         if len(history[-1].content) > MAX_USER_MESSAGE_CHARS:
             raise AdvisorError(AdvisorMessages.MESSAGE_TOO_LONG.format(limit=MAX_USER_MESSAGE_CHARS))
-
-    @staticmethod
-    def _system_prompt(owner: str, context: str) -> str:
-        return ADVISOR_SYSTEM_PROMPT.format(
-            owner=owner,
-            context=context,
-            equity_ltcg=f"{EQUITY_LTCG_RATE * 100:.1f}",
-            equity_stcg=f"{EQUITY_STCG_RATE * 100:.0f}",
-            non_equity_ltcg=f"{NON_EQUITY_LTCG_RATE * 100:.1f}",
-            exemption=rs(LTCG_ANNUAL_EXEMPTION).replace("Rs ", ""),
-            slab=f"{ASSUMED_SLAB_RATE * 100:.0f}",
-        )
 
     def _get_client(self) -> Groq:
         if self._client is None:
@@ -169,9 +170,7 @@ class AdvisorChatService:
     @staticmethod
     def _load_profile(owner: str) -> InvestorProfile | None:
         with get_session() as session:
-            p = session.execute(
-                select(UserProfile).where(UserProfile.owner == owner)
-            ).scalar()
+            p = session.execute(select(UserProfile).where(UserProfile.owner == owner)).scalar()
             if not p:
                 return None
             return InvestorProfile(
@@ -181,3 +180,61 @@ class AdvisorChatService:
                 investment_horizon=p.investment_horizon,
                 notes=p.notes,
             )
+
+
+# ------------------------------------------------------------------
+# Mutual funds
+# ------------------------------------------------------------------
+
+class AdvisorChatService(BaseAdvisorChat):
+
+    PROMPT = ADVISOR_SYSTEM_PROMPT
+    NO_HOLDINGS_MESSAGE = AdvisorMessages.NO_HOLDINGS
+
+    def __init__(
+        self,
+        analyzer: PortfolioAnalyzer | None = None,
+        tax_calculator: TaxLotCalculator | None = None,
+        context_builder: AdvisorContextBuilder | None = None,
+        client: Groq | None = None,
+        analysis_service: PortfolioAnalysisService | None = None,
+        analysis_formatter: AnalysisContextFormatter | None = None,
+    ):
+        super().__init__(client, analysis_service, analysis_formatter)
+        self._analyzer = analyzer or PortfolioAnalyzer()
+        self._tax_calculator = tax_calculator or TaxLotCalculator()
+        self._context_builder = context_builder or AdvisorContextBuilder()
+
+    def snapshot(self, owner: str) -> AdvisorSnapshot:
+        analysis = self._analyzer.analyze(owner)
+        nav_by_holding = {
+            (h.folio_number, h.scheme_name): h.current_nav for h in analysis.holdings
+        }
+        tax = self._tax_calculator.calculate(nav_by_holding)
+        context = self._context_builder.build(analysis, tax, self._load_profile(owner))
+        return AdvisorSnapshot(analysis=analysis, tax=tax, context=context)
+
+    def build_context(self, owner: str, benchmark: str = Benchmark.TOTAL) -> str | None:
+        snap = self.snapshot(owner)
+        if not snap.analysis.holdings:
+            return None
+        page = self._analysis_page(AssetType.FUNDS, owner, benchmark)
+        page_text = (self._formatter.format(page, compact=True) if page and page["holdings"]
+                     else AdvisorMessages.ANALYSIS_FAILED.format(error="no data"))
+        return snap.context + "\n\n" + page_text
+
+
+# ------------------------------------------------------------------
+# Stocks
+# ------------------------------------------------------------------
+
+class StockAdvisorChatService(BaseAdvisorChat):
+
+    PROMPT = STOCK_ADVISOR_SYSTEM_PROMPT
+    NO_HOLDINGS_MESSAGE = AdvisorMessages.NO_STOCK_HOLDINGS
+
+    def build_context(self, owner: str, benchmark: str = Benchmark.TOTAL) -> str | None:
+        page = self._analysis_page(AssetType.STOCKS, owner, benchmark)
+        if not page or not page["holdings"]:
+            return None
+        return self._formatter.format(page, self._load_profile(owner))

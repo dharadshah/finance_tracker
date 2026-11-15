@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useOwner } from '../../context/OwnerContext'
 import { getAnalysis, refreshMarketData } from '../../api/portfolioAnalysis'
+import { sendAdvisorChat, sendStockAdvisorChat } from '../../api/advisor'
+import {
+  ANALYSIS_CHAT_LABELS as CL, ANALYSIS_PAGE_SUGGESTED_QUESTIONS, STOCK_SUGGESTED_QUESTIONS,
+} from '../../constants/advisor'
+import AdvisorChatPanel from '../../components/advisor/AdvisorChatPanel'
 import {
   ANALYSIS_LABELS as L, ASSET, BENCHMARK_OPTIONS, DEFAULT_PERIOD, MOVERS_RANGE, PAGE_TEXT,
 } from '../../constants/portfolioAnalysis'
@@ -24,6 +29,8 @@ export default function PortfolioAnalysisPage({ asset }) {
   const [period, setPeriod] = useState(DEFAULT_PERIOD)
   const [compare, setCompare] = useState('')
   const [topN, setTopN] = useState(MOVERS_RANGE.default)
+  const [chatOpen, setChatOpen] = useState(false)
+  const sendChat = (o, messages) => (isFunds ? sendAdvisorChat : sendStockAdvisorChat)(o, messages, benchmark)
 
   useEffect(() => {
     let live = true
@@ -62,13 +69,45 @@ export default function PortfolioAnalysisPage({ asset }) {
           <h1 className="text-2xl font-bold text-gray-900">{text.title}</h1>
           <p className="text-sm text-gray-500 mt-1">{text.subtitle}. {L.DISCLAIMER}</p>
         </div>
-        <button
-          onClick={refresh}
-          disabled={refreshing}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-50 shrink-0"
-        >
-          {refreshing ? L.REFRESHING : L.REFRESH}
-        </button>
+        <div className="flex gap-2 shrink-0">
+          <button
+            onClick={() => setChatOpen(true)}
+            className="border border-blue-600 text-blue-700 px-4 py-2 rounded-lg hover:bg-blue-50 text-sm font-medium"
+          >
+            {CL.OPEN}
+          </button>
+          <button
+            onClick={refresh}
+            disabled={refreshing}
+            className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-50"
+          >
+            {refreshing ? L.REFRESHING : L.REFRESH}
+          </button>
+        </div>
+      </div>
+
+      {/* Advisor side panel: kept mounted while closed so the conversation survives */}
+      <div
+        className={`fixed inset-y-0 right-0 z-40 w-full max-w-[520px] p-3 bg-gray-100/95 shadow-2xl border-l border-gray-200 transition-transform duration-200 ${
+          chatOpen ? 'translate-x-0' : 'translate-x-full'
+        }`}
+        aria-hidden={!chatOpen}
+      >
+        <div className="flex justify-end mb-2">
+          <button onClick={() => setChatOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 px-2 py-1">
+            {CL.CLOSE}
+          </button>
+        </div>
+        <AdvisorChatPanel
+          key={`${asset}-${owner}`}
+          owner={owner}
+          onSend={sendChat}
+          suggestions={isFunds ? ANALYSIS_PAGE_SUGGESTED_QUESTIONS : STOCK_SUGGESTED_QUESTIONS}
+          title={isFunds ? CL.FUND_TITLE : CL.STOCK_TITLE}
+          subtitle={isFunds ? CL.FUND_SUBTITLE : CL.STOCK_SUBTITLE}
+          {...(isFunds ? {} : { placeholder: CL.STOCK_PLACEHOLDER })}
+          heightClass="h-[calc(100vh-4.5rem)]"
+        />
       </div>
 
       <div className="bg-white rounded-xl border border-gray-200 px-5 py-3 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">

@@ -9,6 +9,7 @@ from finance_tracker.api.routers import user_profile
 from finance_tracker.api.routers import stock_reinvestment
 from finance_tracker.api.routers import mf_advisor
 from finance_tracker.api.routers import portfolio_analysis
+from finance_tracker.api.routers import stock_advisor
 
 
 
@@ -44,4 +45,5 @@ app.include_router(user_profile.router)
 app.include_router(stock_reinvestment.router)
 app.include_router(mf_advisor.router)
 app.include_router(portfolio_analysis.router)
+app.include_router(stock_advisor.router)
 

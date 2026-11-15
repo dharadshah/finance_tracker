@@ -6,7 +6,12 @@ export async function getAdvisorSnapshot(owner) {
   return res.data
 }
 
-export async function sendAdvisorChat(owner, messages) {
-  const res = await client.post(ADVISOR_API.CHAT, { owner, messages })
+export async function sendAdvisorChat(owner, messages, benchmark) {
+  const res = await client.post(ADVISOR_API.CHAT, { owner, messages, ...(benchmark ? { benchmark } : {}) })
+  return res.data
+}
+
+export async function sendStockAdvisorChat(owner, messages, benchmark) {
+  const res = await client.post(ADVISOR_API.STOCK_CHAT, { owner, messages, ...(benchmark ? { benchmark } : {}) })
   return res.data
 }

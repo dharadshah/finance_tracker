@@ -140,3 +140,85 @@ def test_matcher_rejects_when_no_nav_agrees():
     m = SchemeMatcher(FakeMfapi({1: [(date(2026, 1, 1), 250.0)]})).match(
         "Quant Small Cap Growth Direct Plan", date(2026, 1, 5), 200.0, schemes)
     assert m.code is None and m.status.startswith("unverified")
+
+
+# ── Advisor context from the analysis pages ───────────────────────────────────
+
+def _analysis(asset="stocks"):
+    holding = {
+        "name": "INFY", "label": "INFY", "category": "Stock", "house": "Direct stocks", "equity": True,
+        "units": 10.0, "avg_cost": 1400.0, "price": 1500.0, "price_source": "Yahoo", "price_date": "2026-11-13",
+        "stale": False, "value": 15000.0, "invested": 14000.0, "gain": 1000.0, "gain_pct": 7.1,
+        "purchase_date": "2024-01-01", "first_buy": "2024-01-01", "years_held": 2.9, "annualized": 2.5,
+        "bench": 12.0, "under_1yr": False, "unreal_st": 0.0, "unreal_lt": 1000.0,
+        "changes": {"1 Month": -3.0, "1 Year": 5.0}, "has_history": True, "weight_pct": 100.0,
+    }
+    soon = (date.today() + timedelta(days=30)).isoformat()
+    return {
+        "asset": asset, "as_of": date.today().isoformat(),
+        "benchmark": {"label": "Nifty 50 total return (NIFTYBEES)", "last_date": "2026-11-13"},
+        "summary": {"value": 15000.0, "invested": 14000.0, "gain": 1000.0, "gain_pct": 7.1,
+                    "realized": 500.0, "xirr": 2.5, "bench_xirr": 12.0},
+        "holdings": [holding], "category_gaps": [],
+        "current_fy": {"fy": "FY 2026-27", "stcg": 0.0, "ltcg": 500.0, "exemption_left": 124500.0},
+        "gains_by_fy": [{"fy": "FY 2026-27", "stcg": 0.0, "ltcg": 500.0, "non_equity": 0.0,
+                         "taxable_ltcg": 0.0, "est_tax": 0.0}],
+        "sales": [{"fy": "FY 2026-27", "sell_date": "2026-06-01", "name": "TCS", "qty": 1.0,
+                   "buy_date": "2024-01-01", "gain": 500.0, "term": "Long term"}],
+        "lots_turning_long_term": [{"name": "INFY", "units": 2.0, "gain": 200.0, "long_term_from": soon}],
+        "observations": ["INFY is 100% of your stocks."], "data_checks": [],
+        "applied_actions": [{"date": "2022-07-28", "action": "split", "from": "TATASTEEL", "to": "TATASTEEL",
+                             "note": "Split 1:10"}],
+    }
+
+
+def test_formatter_includes_every_page_section():
+    from finance_tracker.services.analysis_context_formatter import AnalysisContextFormatter
+    text = AnalysisContextFormatter().format(_analysis())
+    for part in ("STOCK ANALYSIS PAGE", "INFY", "vs Nifty +12.0%", "gap -9.5", "1 Month -3.0%",
+                 "tax-free LTCG still available", "SALES IN FY 2026-27", "TURNING LONG TERM",
+                 "OBSERVATIONS", "CORPORATE ACTIONS APPLIED", "Split 1:10"):
+        assert part in text, part
+
+
+def test_formatter_compact_mode_drops_duplicated_detail():
+    from finance_tracker.services.analysis_context_formatter import AnalysisContextFormatter
+    text = AnalysisContextFormatter().format(_analysis("mutual-funds"), compact=True)
+    assert "RETURNS vs NIFTY 50" in text and "avg cost" not in text and "SALES IN" not in text
+
+
+def test_stock_advisor_sends_page_context_to_llm():
+    from types import SimpleNamespace as NS
+    from finance_tracker.services.advisor_chat_service import ChatTurn, StockAdvisorChatService
+    captured = {}
+
+    class Client:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    captured.update(kw)
+                    return NS(choices=[NS(message=NS(content="advice"))])
+
+    class FakeAnalysis:
+        def analyze(self, asset, owner, benchmark):
+            captured["benchmark"] = benchmark
+            return _analysis()
+
+    svc = StockAdvisorChatService(client=Client(), analysis_service=FakeAnalysis())
+    svc._load_profile = lambda owner: None
+    reply = svc.chat("Dhara", [ChatTurn("user", "What should I sell?")], "price")
+    system = captured["messages"][0]["content"]
+    assert reply.reply == "advice" and captured["benchmark"] == "price"
+    assert "SEBI-registered" in system and "STOCK ANALYSIS PAGE" in system and "{" not in system.split("=== PORTFOLIO")[0]
+
+
+def test_stock_advisor_without_holdings_is_a_clear_error():
+    from finance_tracker.services.advisor_chat_service import AdvisorError, ChatTurn, StockAdvisorChatService
+
+    class Empty:
+        def analyze(self, *a):
+            return {**_analysis(), "holdings": []}
+
+    with pytest.raises(AdvisorError, match="No stock holdings"):
+        StockAdvisorChatService(client=object(), analysis_service=Empty()).chat("X", [ChatTurn("user", "hi")])
