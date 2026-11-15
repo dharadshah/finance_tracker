@@ -16,7 +16,7 @@ class MFHolding(Base):
     __tablename__ = "mf_holdings"
 
     __table_args__ = (
-        Index("ix_mf_txn_folio", "folio_number"),
+        Index("ix_mf_holding_folio", "folio_number"),
         {"extend_existing": True},
     )
 
@@ -147,7 +147,9 @@ class StockTransaction(Base):
     __tablename__ = "stock_transactions"
 
     __table_args__ = (
-        UniqueConstraint("trade_id", name="uq_stock_trade"),
+        # Exchange trade numbers repeat across days and exchanges, so trade_id
+        # alone is not unique.
+        UniqueConstraint("account_id", "exchange", "trade_date", "trade_id", name="uq_stock_trade"),
         Index("ix_stock_txn_symbol", "symbol"),
     )
 

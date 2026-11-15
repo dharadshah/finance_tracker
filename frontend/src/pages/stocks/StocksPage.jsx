@@ -73,23 +73,24 @@ export default function StocksPage() {
   }
 
   async function handleImport(e) {
-    const file = e.target.files[0]
-    if (!file) return
-    if (!selectedAccountId) { setError('Please select an account'); return }
+    const files = Array.from(e.target.files || [])
+    if (files.length === 0) return
+    if (!selectedAccountId) { setError('Please select an account'); e.target.value = ''; return }
     setImporting(true)
     setError(null)
     setSummary(null)
     try {
       const formData = new FormData()
-      formData.append('file', file)
+      files.forEach((f) => formData.append('files', f))
       formData.append('account_id', selectedAccountId)
       const res = await axios.post('/api/stocks/import', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
       setSummary(res.data)
       fetchHoldings()
-    } catch (e) {
-      setError(e.response?.data?.detail || 'Import failed')
+      fetchTransactions()
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Import failed')
     } finally {
       setImporting(false)
       e.target.value = ''
@@ -137,8 +138,8 @@ export default function StocksPage() {
             ))}
           </select>
           <label className={`cursor-pointer bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm font-medium ${importing ? 'opacity-50' : ''}`}>
-            {importing ? 'Importing...' : 'Import Tradebook'}
-            <input type="file" accept=".csv" onChange={handleImport} className="hidden" disabled={importing} />
+            {importing ? 'Importing...' : 'Import Tradebooks'}
+            <input type="file" accept=".csv" multiple onChange={handleImport} className="hidden" disabled={importing} />
           </label>
           <button
             onClick={handleRefreshPrices}
@@ -154,7 +155,7 @@ export default function StocksPage() {
       
       {priceSummary && (
         <div className="mb-6 bg-white rounded-xl border border-green-200 p-4">
-            <h3 className="font-medium mb-3">✅ Prices Refreshed</h3>
+            <h3 className="font-medium mb-3">Prices Refreshed</h3>
             <div className="grid grid-cols-3 gap-4 text-sm">
             <div><div className="text-gray-500">Updated</div><div className="font-bold">{priceSummary.fetched}</div></div>
             <div><div className="text-gray-500">Already Current</div><div className="font-bold">{priceSummary.already_current}</div></div>
@@ -173,13 +174,63 @@ export default function StocksPage() {
       {/* Import summary */}
       {summary && (
         <div className={`mb-6 bg-white rounded-xl border p-4 ${summary.success ? 'border-green-200' : 'border-red-200'}`}>
-          <h3 className="font-medium mb-3">{summary.success ? '✅ Import Complete' : '❌ Import Failed'}</h3>
-          <div className="grid grid-cols-4 gap-4 text-sm">
+          <h3 className="font-medium mb-3">
+            {summary.success ? 'Import complete' : 'Import finished with errors'}
+          </h3>
+          <div className="grid grid-cols-5 gap-4 text-sm">
             <div><div className="text-gray-500">Imported</div><div className="font-bold">{summary.transactions_inserted}</div></div>
             <div><div className="text-gray-500">Skipped</div><div className="font-bold">{summary.transactions_skipped}</div></div>
+            <div><div className="text-gray-500">Holdings</div><div className="font-bold">{summary.holdings_updated}</div></div>
             <div><div className="text-gray-500">Symbols</div><div className="font-bold">{summary.symbols_count}</div></div>
-            <div><div className="text-gray-500">Period</div><div className="font-bold text-xs">{summary.period_start} – {summary.period_end}</div></div>
+            <div><div className="text-gray-500">Period</div><div className="font-bold text-xs">{summary.period_start} to {summary.period_end}</div></div>
           </div>
+
+          {summary.files?.length > 0 && (
+            <table className="w-full text-xs mt-4">
+              <thead>
+                <tr className="text-gray-500 border-b border-gray-100">
+                  <th className="text-left py-1.5 font-medium">File</th>
+                  <th className="text-left py-1.5 font-medium">Period</th>
+                  <th className="text-right py-1.5 font-medium">Rows</th>
+                  <th className="text-right py-1.5 font-medium">Imported</th>
+                  <th className="text-right py-1.5 font-medium">Already in DB</th>
+                  <th className="text-right py-1.5 font-medium">Repeated in file</th>
+                  <th className="text-right py-1.5 font-medium">Conflicts</th>
+                  <th className="text-right py-1.5 font-medium">Non-equity</th>
+                  <th className="text-right py-1.5 font-medium">Invalid</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.files.map((f) => (
+                  <tr key={f.filename} className="border-b border-gray-50">
+                    <td className="py-1.5 text-gray-800">{f.filename}</td>
+                    <td className="py-1.5 text-gray-500">{f.period_start ? `${f.period_start} to ${f.period_end}` : '-'}</td>
+                    <td className="py-1.5 text-right">{f.rows_read}</td>
+                    <td className="py-1.5 text-right font-medium text-green-700">{f.inserted}</td>
+                    <td className="py-1.5 text-right">{f.already_imported}</td>
+                    <td className="py-1.5 text-right">{f.duplicates_in_file}</td>
+                    <td className={`py-1.5 text-right ${f.conflicts ? 'text-red-600 font-medium' : ''}`}>{f.conflicts}</td>
+                    <td className="py-1.5 text-right">{f.skipped_segment}</td>
+                    <td className={`py-1.5 text-right ${f.invalid ? 'text-orange-600' : ''}`}>{f.invalid}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {summary.errors.length > 0 && (
+            <div className="mt-3 space-y-1">
+              {summary.errors.map((e, i) => <div key={i} className="text-xs text-red-600">{e}</div>)}
+            </div>
+          )}
+          {summary.warnings.length > 0 && (
+            <details className="mt-3">
+              <summary className="text-xs text-gray-500 cursor-pointer">Show {summary.warnings.length} warnings</summary>
+              <div className="mt-2 space-y-1">
+                {summary.warnings.map((w, i) => <div key={i} className="text-xs text-orange-700">{w}</div>)}
+              </div>
+            </details>
+          )}
         </div>
       )}
 

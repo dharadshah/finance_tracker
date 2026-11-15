@@ -9,10 +9,32 @@ from finance_tracker.services.stock_price_fetcher import StockPriceFetcher
 from finance_tracker.database import get_session
 from finance_tracker.models.investment import StockTransaction, StockHolding, StockPriceHistory
 from finance_tracker.models.account import Account
-from finance_tracker.services.stock_import_service import StockImportService
+from finance_tracker.services.stock_import_service import StockImportService, stock_key
+from finance_tracker.services.corporate_actions import isin_successors, load_corporate_actions
+from finance_tracker.models.corporate_action import StockCorporateAction
+from finance_tracker.constants.corporate_actions import CorporateActionMessages, CorporateActionType
+from decimal import Decimal
+from pydantic import Field
+from finance_tracker.constants.stock_import import StockImportMessages
 from finance_tracker.services.xirr import xirr as calculate_xirr
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
+
+
+class StockFileImportResponse(BaseModel):
+    filename:           str
+    rows_read:          int
+    inserted:           int
+    already_imported:   int
+    duplicates_in_file: int
+    conflicts:          int
+    skipped_segment:    int
+    invalid:            int
+    skipped:            int
+    period_start:       date | None
+    period_end:         date | None
+    warnings:           list[str]
+    errors:             list[str]
 
 
 class StockImportSummaryResponse(BaseModel):
@@ -25,6 +47,7 @@ class StockImportSummaryResponse(BaseModel):
     warnings: list[str]
     errors: list[str]
     success: bool
+    files: list[StockFileImportResponse]
 
 
 class StockHoldingResponse(BaseModel):
@@ -65,18 +88,28 @@ class PriceUpdateRequest(BaseModel):
 
 @router.post("/import", response_model=StockImportSummaryResponse)
 async def import_tradebook(
-    file: UploadFile = File(...),
     account_id: int = Form(...),
+    files: list[UploadFile] | None = File(None),
+    file: UploadFile | None = File(None),
 ):
-    suffix = Path(file.filename).suffix
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
+    """
+    Import one or more Zerodha tradebook CSVs. Overlapping date ranges are fine:
+    trades already stored, or repeated across the uploaded files, are skipped.
+    """
+    uploads = list(files or []) + ([file] if file else [])
+    if not uploads:
+        raise HTTPException(status_code=400, detail=StockImportMessages.NO_FILES)
+
+    tmp_paths: list[tuple[Path, str]] = []
     try:
-        service = StockImportService()
-        summary = service.import_csv(tmp_path, account_id=account_id)
+        for upload in uploads:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=Path(upload.filename).suffix) as tmp:
+                tmp.write(await upload.read())
+            tmp_paths.append((Path(tmp.name), upload.filename))
+        summary = StockImportService().import_files(tmp_paths, account_id=account_id)
     finally:
-        os.unlink(tmp_path)
+        for path, _ in tmp_paths:
+            os.unlink(path)
 
     return StockImportSummaryResponse(
         transactions_inserted=summary.transactions_inserted,
@@ -88,6 +121,10 @@ async def import_tradebook(
         warnings=summary.warnings,
         errors=summary.errors,
         success=summary.success,
+        files=[
+            StockFileImportResponse(**{k: v for k, v in vars(f).items()}, skipped=f.skipped)
+            for f in summary.files
+        ],
     )
 
 
@@ -124,10 +161,17 @@ def list_holdings(owner: str | None = None):
             select(StockTransaction).order_by(StockTransaction.trade_date)
         ).scalars().all()
 
+        # Trades for one stock can be on NSE and BSE, so group by ISIN
         from collections import defaultdict
         txn_map = defaultdict(list)
+        key_by_symbol: dict[str, str] = {}
+        isin_by_symbol = {t.symbol: t.isin for t in all_txns if t.isin}
+        successors = isin_successors(load_corporate_actions(session))
         for t in all_txns:
-            txn_map[(t.symbol, t.exchange)].append(t)
+            isin = t.isin or isin_by_symbol.get(t.symbol)
+            key = stock_key(successors.get(isin, isin), t.symbol)
+            txn_map[key].append(t)
+            key_by_symbol[t.symbol] = key
 
         result = []
         today = date.today()
@@ -139,7 +183,7 @@ def list_holdings(owner: str | None = None):
             pnl_pct = (pnl / invested * 100) if pnl is not None and invested > 0 else None
 
             # XIRR
-            txns = txn_map.get((h.symbol, h.exchange), [])
+            txns = txn_map.get(key_by_symbol.get(h.symbol, ''), [])
             cashflows = []
             for t in txns:
                 if t.trade_type == "buy":
@@ -240,3 +284,95 @@ def refresh_prices():
         fetcher = StockPriceFetcher()
         summary = fetcher.fetch_and_store(session)
         return PriceFetchSummary(**summary)
+
+# ------------------------------------------------------------------
+# Corporate actions and holdings rebuild
+# ------------------------------------------------------------------
+
+class CorporateActionIn(BaseModel):
+    symbol:      str
+    old_isin:    str
+    new_isin:    str | None = None
+    ex_date:     date
+    action_type: str = Field(pattern=f"^({'|'.join(CorporateActionType.ALL)})$")
+    multiplier:  float
+    new_symbol:  str | None = None
+    cost_share:  float | None = None
+    notes:       str | None = None
+
+
+class CorporateActionOut(CorporateActionIn):
+    id: int
+    model_config = {"from_attributes": True}
+
+
+class RebuildHoldingsResponse(BaseModel):
+    account_id: int
+    holdings:   int
+    warnings:   list[str]
+
+
+def _rebuild_all_stock_accounts() -> None:
+    with get_session() as session:
+        account_ids = session.execute(select(StockTransaction.account_id).distinct()).scalars().all()
+    service = StockImportService()
+    for account_id in account_ids:
+        service.rebuild_holdings(account_id)
+
+
+@router.get("/corporate-actions", response_model=list[CorporateActionOut])
+def list_corporate_actions():
+    with get_session() as session:
+        rows = session.execute(
+            select(StockCorporateAction).order_by(StockCorporateAction.ex_date)
+        ).scalars().all()
+        return [CorporateActionOut.model_validate(r) for r in rows]
+
+
+@router.post("/corporate-actions", response_model=CorporateActionOut, status_code=201)
+def create_corporate_action(payload: CorporateActionIn):
+    """Record a split, bonus or ISIN change, then rebuild stock holdings."""
+    if payload.multiplier <= 0:
+        raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_MULTIPLIER)
+    if payload.action_type == CorporateActionType.DEMERGER and not (
+        payload.new_isin and payload.new_symbol
+        and payload.cost_share is not None and 0 < payload.cost_share < 1
+    ):
+        raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_DEMERGER)
+    with get_session() as session:
+        exists = session.execute(
+            select(StockCorporateAction).where(
+                StockCorporateAction.old_isin == payload.old_isin,
+                StockCorporateAction.ex_date == payload.ex_date,
+            )
+        ).scalar()
+        if exists:
+            raise HTTPException(status_code=409, detail=CorporateActionMessages.DUPLICATE.format(
+                isin=payload.old_isin, ex_date=payload.ex_date))
+        row = StockCorporateAction(
+            **payload.model_dump(exclude={"multiplier", "cost_share"}),
+            multiplier=Decimal(str(payload.multiplier)),
+            cost_share=Decimal(str(payload.cost_share)) if payload.cost_share is not None else None,
+        )
+        session.add(row)
+        session.flush()
+        out = CorporateActionOut.model_validate(row)
+    _rebuild_all_stock_accounts()
+    return out
+
+
+@router.delete("/corporate-actions/{action_id}", status_code=204)
+def delete_corporate_action(action_id: int):
+    with get_session() as session:
+        row = session.get(StockCorporateAction, action_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=CorporateActionMessages.NOT_FOUND.format(action_id=action_id))
+        session.delete(row)
+    _rebuild_all_stock_accounts()
+
+
+@router.post("/holdings/rebuild", response_model=RebuildHoldingsResponse)
+def rebuild_holdings(account_id: int):
+    """Rebuild holdings from stored trades and corporate actions, and list any warnings."""
+    count, warnings = StockImportService().rebuild_holdings(account_id)
+    return RebuildHoldingsResponse(account_id=account_id, holdings=count, warnings=warnings)

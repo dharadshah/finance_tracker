@@ -7,6 +7,7 @@ from finance_tracker.models.categorisation import CategorizationLog, LearnedRule
 from finance_tracker.models.alternative_investment import AlternativeInvestment, AlternativeInvestmentPayment
 from finance_tracker.models.fund_metadata import FundMetadata
 from finance_tracker.models.user_profile import UserProfile
+from finance_tracker.models.corporate_action import StockCorporateAction
 
 __all__ = [
     "Account", "AccountType",
@@ -17,6 +18,7 @@ __all__ = [
     "CategorizationLog", "LearnedRule",
     "AlternativeInvestment", "AlternativeInvestmentPayment",
     "FundMetadata",
-    "UserProfile"
+    "UserProfile",
+    "StockCorporateAction",
 
 ]

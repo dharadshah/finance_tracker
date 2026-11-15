@@ -1,0 +1,316 @@
+"""
+Tests for the Zerodha tradebook import: duplicate handling across files and
+re-imports, trade key uniqueness, segment filtering and holdings rebuild.
+Uses an in-memory SQLite database.
+"""
+
+from contextlib import contextmanager
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import sessionmaker
+
+from finance_tracker.database import Base
+from finance_tracker.models import Account
+from finance_tracker.models.investment import StockHolding, StockTransaction
+from finance_tracker.services.stock_import_service import StockImportService
+
+HEADER = "symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time"
+
+
+def isin_for(symbol: str) -> str:
+    return "INE" + symbol[:6].upper().ljust(6, "X") + "01"
+
+
+def row(symbol, trade_date, exchange, trade_type, qty, price, trade_id, segment="EQ", isin=None):
+    isin = isin_for(symbol) if isin is None else isin
+    return f"{symbol},{isin},{trade_date},{exchange},{segment},EQ,{trade_type},false,{qty},{price},{trade_id},1000{trade_id},{trade_date}T10:00:00"
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def session_factory():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+
+    with Session() as s:
+        s.add(Account(id=11, name="Zerodha KP0268", institution="Zerodha", owner="Dhara", account_type="demat"))
+        s.commit()
+
+    @contextmanager
+    def factory():
+        session = Session()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    return factory
+
+
+@pytest.fixture
+def service(session_factory):
+    return StockImportService(session_factory=session_factory)
+
+
+@pytest.fixture
+def write_csv(tmp_path):
+    def _write(name, rows, header=HEADER):
+        path = tmp_path / name
+        path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+        return path, name
+    return _write
+
+
+def count_trades(session_factory) -> int:
+    with session_factory() as s:
+        return s.execute(select(func.count(StockTransaction.id))).scalar()
+
+
+def holdings(session_factory) -> dict:
+    with session_factory() as s:
+        return {
+            (h.symbol, h.exchange): (Decimal(h.quantity), Decimal(h.avg_buy_price))
+            for h in s.execute(select(StockHolding)).scalars()
+        }
+
+
+# ── Duplicates ────────────────────────────────────────────────────────────────
+
+def test_first_import_inserts_all(service, write_csv, session_factory):
+    f = write_csv("fy25.csv", [
+        row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001"),
+        row("TCS", "2025-05-02", "NSE", "buy", 2, 3500, "1002"),
+    ])
+    s = service.import_files([f], account_id=11)
+    assert s.success
+    assert s.transactions_inserted == 2
+    assert count_trades(session_factory) == 2
+
+
+def test_reimport_same_file_inserts_nothing(service, write_csv, session_factory):
+    f = write_csv("fy25.csv", [row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001")])
+    service.import_files([f], account_id=11)
+    s = service.import_files([f], account_id=11)
+    assert s.transactions_inserted == 0
+    assert s.files[0].already_imported == 1
+    assert count_trades(session_factory) == 1
+
+
+def test_overlapping_files_in_one_batch(service, write_csv, session_factory):
+    shared = row("INFY", "2025-06-30", "NSE", "buy", 5, 1550, "2001")
+    a = write_csv("apr_jun.csv", [row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001"), shared])
+    b = write_csv("jun_sep.csv", [shared, row("INFY", "2025-09-01", "NSE", "sell", 3, 1600, "3001")])
+    s = service.import_files([a, b], account_id=11)
+    assert s.transactions_inserted == 3
+    assert s.files[1].already_imported == 1
+    assert count_trades(session_factory) == 3
+
+
+def test_repeated_row_within_file_is_skipped(service, write_csv, session_factory):
+    r = row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001")
+    s = service.import_files([write_csv("dup.csv", [r, r])], account_id=11)
+    assert s.transactions_inserted == 1
+    assert s.files[0].duplicates_in_file == 1
+
+
+def test_same_trade_id_on_other_exchange_or_day_is_kept(service, write_csv, session_factory):
+    s = service.import_files([write_csv("ids.csv", [
+        row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "555"),
+        row("INFY", "2025-04-02", "BSE", "buy", 4, 1501, "555"),
+        row("TCS", "2026-01-15", "NSE", "buy", 1, 3400, "555"),
+    ])], account_id=11)
+    assert s.transactions_inserted == 3
+    assert count_trades(session_factory) == 3
+
+
+def test_conflicting_trade_is_flagged_not_imported(service, write_csv, session_factory):
+    service.import_files([write_csv("a.csv", [row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001")])], 11)
+    s = service.import_files([write_csv("b.csv", [row("INFY", "2025-04-02", "NSE", "buy", 12, 1500, "1001")])], 11)
+    assert s.transactions_inserted == 0
+    assert s.files[0].conflicts == 1
+    assert any("different details" in w for w in s.warnings)
+
+
+# ── File handling ─────────────────────────────────────────────────────────────
+
+def test_non_equity_segment_rows_are_skipped(service, write_csv):
+    s = service.import_files([write_csv("mixed.csv", [
+        row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001"),
+        row("NIFTY25APRFUT", "2025-04-02", "NFO", "buy", 75, 22000, "1002", segment="FO"),
+    ])], account_id=11)
+    assert s.transactions_inserted == 1
+    assert s.files[0].skipped_segment == 1
+
+
+def test_title_case_headers_and_day_first_dates(service, write_csv, session_factory):
+    header = "Symbol,ISIN,Trade Date,Exchange,Segment,Series,Trade Type,Auction,Quantity,Price,Trade ID,Order ID,Order Execution Time"
+    s = service.import_files([write_csv("old.csv", [
+        "INFY,INE009A01021,02-04-2019,NSE,EQ,EQ,buy,false,10,700,9001,1,02-04-2019 10:00:00",
+    ], header=header)], account_id=11)
+    assert s.transactions_inserted == 1
+
+
+def test_xlsx_is_rejected_with_clear_message(service, tmp_path):
+    path = tmp_path / "tradebook.xlsx"
+    path.write_bytes(b"not a csv")
+    s = service.import_files([(path, path.name)], account_id=11)
+    assert not s.success
+    assert "CSV" in s.errors[0]
+
+
+def test_wrong_file_reports_missing_columns(service, write_csv):
+    s = service.import_files([write_csv("bank.csv", ["a,b"], header="date,amount")], account_id=11)
+    assert not s.success
+    assert "missing columns" in s.errors[0]
+
+
+def test_bad_row_is_skipped_and_reported(service, write_csv):
+    s = service.import_files([write_csv("bad.csv", [
+        row("INFY", "2025-04-02", "NSE", "buy", 10, 1500, "1001"),
+        row("TCS", "not-a-date", "NSE", "buy", 1, 3500, "1002"),
+    ])], account_id=11)
+    assert s.transactions_inserted == 1
+    assert s.files[0].invalid == 1
+
+
+def test_unknown_account_is_an_error(service, write_csv):
+    s = service.import_files([write_csv("a.csv", [row("INFY", "2025-04-02", "NSE", "buy", 1, 1, "1")])], account_id=999)
+    assert not s.success
+
+
+# ── Holdings ──────────────────────────────────────────────────────────────────
+
+def test_holdings_use_average_cost(service, write_csv, session_factory):
+    service.import_files([write_csv("h.csv", [
+        row("INFY", "2025-04-02", "NSE", "buy", 10, 100, "1"),
+        row("INFY", "2025-05-02", "NSE", "buy", 10, 200, "2"),
+        row("INFY", "2025-06-02", "NSE", "sell", 5, 300, "3"),
+        row("TCS", "2025-04-02", "NSE", "buy", 2, 3000, "4"),
+        row("TCS", "2025-07-02", "NSE", "sell", 2, 3200, "5"),
+    ])], account_id=11)
+    h = holdings(session_factory)
+    assert h[("INFY", "NSE")] == (Decimal("15"), Decimal("150"))
+    assert ("TCS", "NSE") not in h
+
+
+def test_same_day_buy_then_sell_is_not_oversold(service, write_csv, session_factory):
+    # Sell listed first in the file, buy later the same day
+    s = service.import_files([write_csv("intraday.csv", [
+        row("INFY", "2025-04-02", "NSE", "sell", 5, 110, "2"),
+        row("INFY", "2025-04-02", "NSE", "buy", 5, 100, "1"),
+    ])], account_id=11)
+    assert not any("were held" in w for w in s.warnings)
+
+
+def test_sell_without_buy_history_warns(service, write_csv, session_factory):
+    s = service.import_files([write_csv("partial.csv", [
+        row("INFY", "2025-04-02", "NSE", "sell", 5, 1500, "1"),
+        row("INFY", "2025-05-02", "NSE", "buy", 3, 1400, "2"),
+    ])], account_id=11)
+    assert any("only 0 were held" in w for w in s.warnings)
+    assert holdings(session_factory)[("INFY", "NSE")][0] == Decimal("3")
+
+
+def test_float_noise_in_price_is_still_a_duplicate(service, write_csv, session_factory):
+    # Zerodha exports prices such as 221.399994; the column stores 4 decimals
+    f = write_csv("noise.csv", [row("ITCHOTELS", "2025-07-03", "BSE", "sell", 1, "221.399994", "3740600")])
+    service.import_files([f], account_id=11)
+    s = service.import_files([f], account_id=11)
+    assert s.files[0].already_imported == 1
+    assert s.files[0].conflicts == 0
+
+
+
+def test_buy_on_nse_sell_on_bse_is_one_holding(service, write_csv, session_factory):
+    # Demat shares are not tied to an exchange
+    s = service.import_files([write_csv("cross.csv", [
+        row("ADANIENT", "2023-03-17", "NSE", "buy", 17, 2000, "1"),
+        row("ADANIENT", "2024-04-19", "BSE", "buy", 3, 3000, "2"),
+        row("ADANIENT", "2025-12-16", "BSE", "sell", 20, 2500, "3"),
+        row("TCS", "2022-09-23", "BSE", "buy", 10, 3000, "4"),
+        row("TCS", "2025-10-09", "NSE", "sell", 4, 3200, "5"),
+    ])], account_id=11)
+    assert not any("were held" in w for w in s.warnings)
+    h = holdings(session_factory)
+    assert ("ADANIENT", "NSE") not in h and ("ADANIENT", "BSE") not in h
+    assert h[("TCS", "NSE")] == (Decimal("6"), Decimal("3000"))
+
+
+
+def test_missing_isin_on_some_rows_still_one_holding(service, write_csv, session_factory):
+    s = service.import_files([write_csv("mixed_isin.csv", [
+        row("INFY", "2022-09-16", "NSE", "buy", 10, 1400, "1", isin=""),
+        row("INFY", "2024-10-25", "BSE", "sell", 10, 1800, "2"),
+    ])], account_id=11)
+    assert not any("were held" in w for w in s.warnings)
+    assert ("INFY", "NSE") not in holdings(session_factory)
+
+
+# ── Corporate actions ─────────────────────────────────────────────────────────
+
+def add_action(session_factory, **kw):
+    from datetime import date as _date
+    from finance_tracker.models.corporate_action import StockCorporateAction
+    with session_factory() as s:
+        s.add(StockCorporateAction(**{"action_type": "split", **kw}))
+
+
+def test_split_with_isin_change_multiplies_quantity(service, write_csv, session_factory):
+    from datetime import date as _date
+    add_action(session_factory, symbol="TATASTEEL", old_isin="INE081A01012", new_isin="INE081A01020",
+               ex_date=_date(2022, 7, 28), multiplier=Decimal("10"))
+    s = service.import_files([write_csv("tata.csv", [
+        row("TATASTEEL", "2022-06-28", "NSE", "buy", 7, 880, "1", isin="INE081A01012"),
+        row("TATASTEEL", "2022-09-08", "BSE", "buy", 36, 110, "2", isin="INE081A01020"),
+        row("TATASTEEL", "2022-10-18", "NSE", "sell", 12, 100, "3", isin="INE081A01020"),
+    ])], account_id=11)
+    assert s.success and not s.warnings
+    qty, avg = holdings(session_factory)[("TATASTEEL", "NSE")]
+    # 70 split shares + 36 bought - 12 sold; cost of 7 x 880 is unchanged by the split
+    assert qty == Decimal("94")
+    assert round(avg, 2) == round((Decimal(7 * 880) + Decimal(36 * 110)) / 106, 2)
+
+
+def test_bonus_without_isin_change(service, write_csv, session_factory):
+    from datetime import date as _date
+    add_action(session_factory, symbol="INFY", old_isin=isin_for("INFY"), new_isin=None,
+               action_type="bonus", ex_date=_date(2024, 1, 10), multiplier=Decimal("2"))
+    service.import_files([write_csv("bonus.csv", [
+        row("INFY", "2023-05-02", "NSE", "buy", 10, 1400, "1"),
+        row("INFY", "2024-06-02", "NSE", "sell", 15, 1500, "2"),
+    ])], account_id=11)
+    assert holdings(session_factory)[("INFY", "NSE")] == (Decimal("5"), Decimal("700"))
+
+
+def test_unrecorded_isin_change_is_merged_with_warning(service, write_csv, session_factory):
+    s = service.import_files([write_csv("unlinked.csv", [
+        row("ADANIPOWER", "2024-03-21", "NSE", "buy", 6, 555, "1", isin="INE814H01011"),
+        row("ADANIPOWER", "2025-10-31", "NSE", "buy", 30, 156, "2", isin="INE814H01029"),
+    ])], account_id=11)
+    assert any("more than one ISIN" in w for w in s.warnings)
+    assert holdings(session_factory)[("ADANIPOWER", "NSE")][0] == Decimal("36")
+
+
+def test_demerger_credits_new_shares_and_splits_cost(service, write_csv, session_factory):
+    from datetime import date as _date
+    add_action(session_factory, symbol="ITC", old_isin="INE154A01025", new_isin="INE379A01028",
+               new_symbol="ITCHOTELS", action_type="demerger", ex_date=_date(2025, 1, 6),
+               multiplier=Decimal("0.1"), cost_share=Decimal("0.1351"))
+    s = service.import_files([write_csv("itc.csv", [
+        row("ITC", "2024-03-21", "NSE", "buy", 16, 400, "1", isin="INE154A01025"),
+        row("ITCHOTELS", "2025-07-03", "BSE", "sell", 1, 221.4, "2", isin="INE379A01028"),
+    ])], account_id=11)
+    assert not any("were held" in w for w in s.warnings)
+    h = holdings(session_factory)
+    qty, avg = h[("ITC", "NSE")]
+    assert qty == Decimal("16")
+    assert round(qty * avg, 2) == round(Decimal(16 * 400) * Decimal("0.8649"), 2)
+    assert ("ITCHOTELS", "NSE") not in h   # 1.6 entitled, 1 credited, 1 sold
