@@ -16,7 +16,8 @@ class MFHolding(Base):
     __tablename__ = "mf_holdings"
 
     __table_args__ = (
-        UniqueConstraint("account_id", "scheme_code", "folio_number", name="uq_mf_holding"),
+        Index("ix_mf_txn_folio", "folio_number"),
+        {"extend_existing": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -51,7 +52,6 @@ class MFTransaction(Base):
     __tablename__ = "mf_transactions"
 
     __table_args__ = (
-        UniqueConstraint("folio_number", "txn_date", "order_type", "units", name="uq_mf_txn"),
         Index("ix_mf_txn_folio", "folio_number"),
         {"extend_existing": True},
     )

@@ -30,6 +30,7 @@ class MFTransactionResponse(BaseModel):
     current_nav:  float | None = None
     txn_type:     str | None = None
     direction:    str | None = None
+    
 
     model_config = {"from_attributes": True}
 
@@ -45,6 +46,7 @@ class MFHoldingResponse(BaseModel):
     pnl:            float
     pnl_pct:        float
     xirr:           float | None = None
+    sub_category:   str | None = None
     last_updated:   date
 
     model_config = {"from_attributes": True}
@@ -128,9 +130,67 @@ async def import_nj_india(
         success=summary.success,
     )
 
+def _classify_fund(scheme_category: str | None, scheme_name: str) -> str:
+    """
+    Display category such as Small Cap, Mid Cap, Flexi Cap.
+    Uses the MFAPI category string first, then the fund name.
+    More specific labels are checked first.
+    """
+    rules = [
+        ("large & mid cap", "Large & Mid Cap"),
+        ("large and mid cap", "Large & Mid Cap"),
+        ("small cap", "Small Cap"),
+        ("mid cap", "Mid Cap"),
+        ("large cap", "Large Cap"),
+        ("flexi cap", "Flexi Cap"),
+        ("multi cap", "Multi Cap"),
+        ("elss", "ELSS"),
+        ("focused", "Focused"),
+        ("value", "Value / Contra"),
+        ("contra", "Value / Contra"),
+        ("overseas", "International"),
+        ("nasdaq", "International"),
+        ("global", "International"),
+        ("us equity", "International"),
+        ("us bluechip", "International"),
+        ("debt scheme", "Debt"),
+        ("gilt", "Debt"),
+        ("liquid", "Debt"),
+        ("bond", "Debt"),
+        ("gold", "Gold"),
+        ("index", "Index"),
+        ("sectoral", "Sectoral / Thematic"),
+        ("thematic", "Sectoral / Thematic"),
+        ("defence", "Sectoral / Thematic"),
+        ("infrastructure", "Sectoral / Thematic"),
+        ("psu", "Sectoral / Thematic"),
+        ("banking", "Sectoral / Thematic"),
+        ("technology", "Sectoral / Thematic"),
+        ("digital", "Sectoral / Thematic"),
+    ]
+    spellings = (
+        ("midcap", "mid cap"),
+        ("smallcap", "small cap"),
+        ("largecap", "large cap"),
+        ("flexicap", "flexi cap"),
+        ("multicap", "multi cap"),
+    )
+    for text in (scheme_category, scheme_name):
+        if not text:
+            continue
+        t = text.lower()
+        for old, new in spellings:
+            t = t.replace(old, new)
+        for keyword, label in rules:
+            if keyword in t:
+                return label
+    return "Other"
+
 
 @router.get("/holdings", response_model=list[MFHoldingResponse])
 def list_holdings(owner: str | None = None, account_id: int | None = None):
+    from finance_tracker.models.fund_metadata import FundMetadata
+
     with get_session() as session:
         stmt = select(MFHolding)
 
@@ -151,6 +211,13 @@ def list_holdings(owner: str | None = None, account_id: int | None = None):
 
         fetcher = NAVFetcher()
         latest_navs = fetcher.get_latest_navs(session)
+
+        # Category lookup from fund_metadata (keyed by Kuvera scheme name)
+        meta_rows = session.execute(select(FundMetadata)).scalars().all()
+        category_by_name = {
+            m.kuvera_scheme_name.lower().strip(): m.scheme_category
+            for m in meta_rows
+        }
 
         all_txns = session.execute(
             select(MFTransaction).order_by(MFTransaction.txn_date)
@@ -202,6 +269,10 @@ def list_holdings(owner: str | None = None, account_id: int | None = None):
                 pnl_pct=pnl_pct,
                 xirr=xirr_value,
                 last_updated=h.last_updated,
+                sub_category=_classify_fund(
+                    category_by_name.get(h.scheme_name.lower().strip()),
+                    h.scheme_name,
+                ),
             ))
         return result
 
@@ -229,17 +300,19 @@ class MFMonthlySummaryRow(BaseModel):
 
 
 @router.get("/investment-summary", response_model=list[MFMonthlySummaryRow])
+@router.get("/investment-summary", response_model=list[MFMonthlySummaryRow])
 def get_investment_summary():
     """
     Monthly summary of:
     - Lumpsum MF investments (amount > 10000, order_type=buy)
     - Alternative investments (SpeedForce etc.)
-    vs redemptions (direction=outflow).
+    vs redemptions (direction=outflow, NJ India) + SpeedForce rental income.
     Net = Redemption - Investment.
     """
     with get_session() as session:
         from collections import defaultdict
         from datetime import datetime as dt
+        from finance_tracker.models.transaction import Transaction
 
         monthly = defaultdict(lambda: {"investment": 0.0, "redemption": 0.0})
 
@@ -261,7 +334,7 @@ def get_investment_summary():
             elif is_redemption:
                 monthly[key]["redemption"] += float(t.amount)
 
-        # Alternative investments
+        # Alternative investments (SpeedForce Rs. 5L in Jun 2026)
         from finance_tracker.repositories.alternative_investment_repository import (
             AlternativeInvestmentRepository,
         )
@@ -269,6 +342,20 @@ def get_investment_summary():
         alt_by_month = alt_repo.get_total_invested_by_month()
         for key, amount in alt_by_month.items():
             monthly[key]["investment"] += amount
+
+        # SpeedForce rental income from bank transactions
+        # Any CR transaction categorized as "SpeedForce" counts as Redemption
+        # (money received that needs to be reinvested)
+        speedforce_txns = session.execute(
+            select(Transaction).where(
+                Transaction.category == "SpeedForce",
+                Transaction.dr_cr == "CR",
+            )
+        ).scalars().all()
+
+        for t in speedforce_txns:
+            key = t.txn_date.strftime("%Y-%m")
+            monthly[key]["redemption"] += float(t.amount)
 
         result = []
         for key in sorted(monthly.keys(), reverse=True):
@@ -358,6 +445,38 @@ class FundMetadataRefreshSummary(BaseModel):
     skipped: int
     errors:  list[str]
 
+class FundRecommendationResponse(BaseModel):
+    action:    str
+    fund_name: str
+    folio:     str | None
+    reason:    str
+    urgency:   str
+    tax_note:  str | None
+    switch_to: str | None
+
+
+class AllocationActionResponse(BaseModel):
+    asset_class: str
+    current_pct: float
+    target_pct:  float
+    gap_pct:     float
+    action:      str
+    how:         str
+
+
+class RebalancingReportResponse(BaseModel):
+    owner:                str
+    report_date:          date
+    confidence_score:     int
+    executive_summary:    str
+    key_issues:           list[str]
+    fund_recommendations: list[FundRecommendationResponse]
+    allocation_actions:   list[AllocationActionResponse]
+    advisor_explanation:  str
+    warnings:             list[str]
+    total_value:          float
+    total_invested:       float
+    total_pnl:            float
 
 @router.post("/metadata/refresh", response_model=FundMetadataRefreshSummary)
 def refresh_fund_metadata():
@@ -395,3 +514,56 @@ def list_fund_metadata():
             )
             for r in records
         ]
+
+@router.post("/rebalance", response_model=RebalancingReportResponse)
+def run_rebalancing_analysis(owner: str = "Dhara"):
+    """
+    Runs the full rebalancing pipeline:
+    1. Portfolio analysis (Phase 3)
+    2. Groq LLM agent (Phase 4)
+    Returns structured recommendations with advisor explanation.
+    """
+    from finance_tracker.services.portfolio_analyzer import PortfolioAnalyzer
+    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+
+    analyzer = PortfolioAnalyzer()
+    analysis = analyzer.analyze(owner)
+
+    agent  = RebalancingAgent()
+    report = agent.generate_report(analysis)
+
+    return RebalancingReportResponse(
+        owner=report.owner,
+        report_date=report.report_date,
+        confidence_score=report.confidence_score,
+        executive_summary=report.executive_summary,
+        key_issues=report.key_issues,
+        fund_recommendations=[
+            FundRecommendationResponse(
+                action=r.action,
+                fund_name=r.fund_name,
+                folio=r.folio,
+                reason=r.reason,
+                urgency=r.urgency,
+                tax_note=r.tax_note,
+                switch_to=r.switch_to,
+            )
+            for r in report.fund_recommendations
+        ],
+        allocation_actions=[
+            AllocationActionResponse(
+                asset_class=a.asset_class,
+                current_pct=a.current_pct,
+                target_pct=a.target_pct,
+                gap_pct=a.gap_pct,
+                action=a.action,
+                how=a.how,
+            )
+            for a in report.allocation_actions
+        ],
+        advisor_explanation=report.advisor_explanation,
+        warnings=report.warnings,
+        total_value=analysis.total_value,
+        total_invested=analysis.total_invested,
+        total_pnl=analysis.total_pnl,
+    )

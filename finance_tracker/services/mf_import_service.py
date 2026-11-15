@@ -1,17 +1,36 @@
 import csv
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from sqlalchemy import select, and_, func, delete
+
 from finance_tracker.database import get_session
 from finance_tracker.models.investment import MFTransaction, MFHolding
-from sqlalchemy import select, and_
 
 logger = logging.getLogger(__name__)
 
 _DATE_FORMAT = "%Y-%m-%d"
+
+# NJ India reports use different scheme names than Kuvera, and some folios
+# hold more than one scheme. This maps each NJ India redemption folio to the
+# Kuvera scheme name it should reduce.
+NJ_FOLIO_SCHEME_MAP = {
+    "1608908/93":   "DSP Flexi Cap Regular Growth Plan",
+    "419112094174": "Nippon India Mid Cap Growth Plan",
+    "501761028124": "Sundaram Mid Cap Regular Growth Plan",
+    "501762072487": "Sundaram Mid Cap Regular Growth Plan",
+    "501762175302": "Sundaram Mid Cap Regular Growth Plan",
+    "44012585341":  "Nippon India Mid Cap Growth Plan",
+}
+
+_NAME_STOP_WORDS = {
+    "fund", "plan", "growth", "direct", "regular", "gr", "reg", "option",
+    "the", "of", "and", "-", "india",
+}
 
 
 @dataclass
@@ -36,8 +55,14 @@ class MFImportSummary:
 
 class MFImportService:
     """
-    Imports Kuvera CSV transactions into mf_transactions table.
-    Also updates mf_holdings (units, avg_nav, invested_amount) per fund.
+    Imports Kuvera CSV transactions into mf_transactions.
+    Rebuilds mf_holdings (units, avg_nav, invested_amount) from all transactions.
+
+    Duplicate handling: Kuvera can list the same transaction (same folio, date,
+    order type and units) more than once, for example repeated SWP sells on
+    one day. Those are real transactions. A row is only skipped when the
+    database already holds at least as many copies of it as the file does,
+    so re-importing the same file is still safe.
     """
 
     def import_csv(self, file_path: str | Path, account_id: int) -> MFImportSummary:
@@ -54,15 +79,19 @@ class MFImportService:
             summary.errors.append("File is empty")
             return summary
 
-        # Parse CSV
         reader = csv.DictReader(raw_lines)
         reader.fieldnames = [f.strip() for f in reader.fieldnames]
         rows = list(reader)
 
         with get_session() as session:
+            seen_in_file: Counter = Counter()
+            existing_cache: dict[tuple, int] = {}
+
             for row in rows:
                 try:
-                    inserted = self._process_row(session, row, path.name)
+                    inserted = self._process_row(
+                        session, row, path.name, seen_in_file, existing_cache
+                    )
                     if inserted:
                         summary.transactions_inserted += 1
                     else:
@@ -70,26 +99,29 @@ class MFImportService:
                 except Exception as e:
                     summary.warnings.append(f"Skipped row: {e}")
 
-            # Rebuild holdings from all transactions
             summary.holdings_updated = self._rebuild_holdings(session, account_id)
 
-        # Set period
-        if rows:
-            dates = []
-            for row in rows:
-                try:
-                    from datetime import datetime
-                    dates.append(datetime.strptime(row.get("Date", "").strip(), _DATE_FORMAT).date())
-                except ValueError:
-                    pass
-            if dates:
-                summary.period_start = min(dates)
-                summary.period_end = max(dates)
+        dates = []
+        for row in rows:
+            try:
+                dates.append(datetime.strptime(row.get("Date", "").strip(), _DATE_FORMAT).date())
+            except ValueError:
+                pass
+        if dates:
+            summary.period_start = min(dates)
+            summary.period_end = max(dates)
 
         summary.funds_count = len({r.get("Name of the Fund", "").strip() for r in rows})
         return summary
 
-    def _process_row(self, session, row: dict, filename: str) -> bool:
+    def _process_row(
+        self,
+        session,
+        row: dict,
+        filename: str,
+        seen_in_file: Counter,
+        existing_cache: dict[tuple, int],
+    ) -> bool:
         raw_date = row.get("Date", "").strip()
         folio = row.get("Folio Number", "").strip()
         scheme = row.get("Name of the Fund", "").strip()
@@ -102,26 +134,32 @@ class MFImportService:
         if not raw_date or not scheme or not folio:
             return False
 
-        from datetime import datetime
         try:
             txn_date = datetime.strptime(raw_date, _DATE_FORMAT).date()
         except ValueError:
             return False
 
-        # Check duplicate
-        existing = session.execute(
-            select(MFTransaction).where(
-                and_(
-                    MFTransaction.folio_number == folio,
-                    MFTransaction.txn_date == txn_date,
-                    MFTransaction.order_type == order,
-                    MFTransaction.units == units,
-                )
-            )
-        ).scalar()
+        key = (folio, txn_date, order, units)
 
-        if existing:
-            return False
+        # Which copy of this transaction is this within the file (0 = first)
+        occurrence = seen_in_file[key]
+        seen_in_file[key] += 1
+
+        # How many copies the database held before this import started
+        if key not in existing_cache:
+            existing_cache[key] = session.execute(
+                select(func.count(MFTransaction.id)).where(
+                    and_(
+                        MFTransaction.folio_number == folio,
+                        MFTransaction.txn_date == txn_date,
+                        MFTransaction.order_type == order,
+                        MFTransaction.units == units,
+                    )
+                )
+            ).scalar() or 0
+
+        if occurrence < existing_cache[key]:
+            return False  # this copy is already stored
 
         session.add(MFTransaction(
             folio_number=folio,
@@ -140,16 +178,18 @@ class MFImportService:
     def _rebuild_holdings(self, session, account_id: int) -> int:
         """
         Rebuilds mf_holdings from all mf_transactions.
-        Correctly handles:
-        - NJ India outflow transactions (direction=outflow, order_type=None)
-        - Invested amount = proportional cost basis, not sell proceeds
+        - Kuvera buys and sells are matched by (folio, scheme name).
+        - NJ India outflows (order_type None, direction outflow) are matched to
+          the right Kuvera scheme through NJ_FOLIO_SCHEME_MAP, falling back to
+          the closest scheme name within the same folio.
+        - Invested amount is the proportional cost basis of the remaining units.
         """
         from finance_tracker.models.account import Account
         kuvera_account = session.execute(
             select(Account).where(Account.institution == "Kuvera")
         ).scalar()
         if not kuvera_account:
-            logger.warning("No Kuvera account found — holdings will not be saved")
+            logger.warning("No Kuvera account found - holdings will not be saved")
             return 0
         account_id = kuvera_account.id
 
@@ -157,84 +197,54 @@ class MFImportService:
             select(MFTransaction).order_by(MFTransaction.txn_date)
         ).scalars().all()
 
-        # Group by (folio_number, scheme_name)
         holdings_map: dict[tuple, dict] = {}
 
+        def entry(key, t):
+            if key not in holdings_map:
+                holdings_map[key] = {
+                    "units_bought": Decimal("0"),
+                    "units_sold":   Decimal("0"),
+                    "cost_basis":   Decimal("0"),
+                }
+            return holdings_map[key]
+
+        nj_outflows = []
         for t in txns:
             key = (t.folio_number, t.scheme_name)
-
-            is_buy       = t.order_type == "buy"
-            is_kuvera_sell = t.order_type == "sell"
-            is_nj_outflow  = (t.direction == "outflow" and t.order_type is None)
-
-            if is_buy:
-                if key not in holdings_map:
-                    holdings_map[key] = {
-                        "units_bought": Decimal("0"),
-                        "units_sold":   Decimal("0"),
-                        "cost_basis":   Decimal("0"),
-                        "latest_nav":   t.current_nav or Decimal("0"),
-                        "last_date":    t.txn_date,
-                    }
-                h = holdings_map[key]
+            if t.order_type == "buy":
+                h = entry(key, t)
                 h["units_bought"] += t.units
-                h["cost_basis"]   += t.amount
+                h["cost_basis"] += t.amount
+            elif t.order_type == "sell":
+                entry(key, t)["units_sold"] += abs(t.units)
+            elif t.direction == "outflow" and t.order_type is None:
+                nj_outflows.append(t)
 
-            elif is_kuvera_sell:
-                if key not in holdings_map:
-                    holdings_map[key] = {
-                        "units_bought": Decimal("0"),
-                        "units_sold":   Decimal("0"),
-                        "cost_basis":   Decimal("0"),
-                        "latest_nav":   t.current_nav or Decimal("0"),
-                        "last_date":    t.txn_date,
-                    }
-                holdings_map[key]["units_sold"] += abs(t.units)
-
-            elif is_nj_outflow:
-                # Match by folio_number only — NJ India scheme names differ from Kuvera
-                matching_key = next(
-                    (k for k in holdings_map if k[0] == t.folio_number), None
+        # Apply NJ India redemptions after all Kuvera rows are grouped
+        for t in nj_outflows:
+            target = self._match_nj_outflow(t, holdings_map)
+            if target:
+                holdings_map[target]["units_sold"] += abs(t.units)
+            else:
+                logger.warning(
+                    "NJ India outflow folio %s (%s) not matched to a Kuvera scheme",
+                    t.folio_number, t.scheme_name,
                 )
-                if matching_key:
-                    holdings_map[matching_key]["units_sold"] += abs(t.units)
-                else:
-                    logger.warning(
-                        "NJ India outflow folio %s not found in Kuvera transactions",
-                        t.folio_number,
-                    )
 
-            # Update latest nav
-            if not is_nj_outflow and t.current_nav:
-                h = holdings_map.get(key)
-                if h and t.txn_date >= h["last_date"]:
-                    h["latest_nav"] = t.current_nav
-                    h["last_date"]  = t.txn_date
+        session.execute(delete(MFHolding).where(MFHolding.account_id == account_id))
 
-        # Rebuild holdings
-        from sqlalchemy import delete
-        session.execute(
-            delete(MFHolding).where(MFHolding.account_id == account_id)
-        )
-
-        from datetime import date as date_type
-        today = date_type.today()
+        today = date.today()
         count = 0
-
         for (folio, scheme), h in holdings_map.items():
             net_units = h["units_bought"] - h["units_sold"]
-
             if net_units <= Decimal("0.001"):
-                continue  # fully redeemed or near-zero, skip
+                continue  # fully redeemed
 
-            # Proportional cost basis for remaining units
             if h["units_bought"] > 0:
-                proportion     = net_units / h["units_bought"]
-                invested_amount = h["cost_basis"] * proportion
+                invested_amount = h["cost_basis"] * (net_units / h["units_bought"])
             else:
                 invested_amount = Decimal("0")
-
-            avg_nav = invested_amount / net_units if net_units > 0 else Decimal("0")
+            avg_nav = invested_amount / net_units
 
             session.add(MFHolding(
                 account_id=account_id,
@@ -250,6 +260,26 @@ class MFImportService:
 
         session.flush()
         return count
+
+    @staticmethod
+    def _match_nj_outflow(t, holdings_map: dict) -> tuple | None:
+        candidates = [k for k in holdings_map if k[0] == t.folio_number]
+        if not candidates:
+            return None
+
+        mapped = NJ_FOLIO_SCHEME_MAP.get(t.folio_number)
+        if mapped and (t.folio_number, mapped) in holdings_map:
+            return (t.folio_number, mapped)
+
+        if len(candidates) == 1:
+            return candidates[0]
+
+        # Several schemes in the folio: pick the closest name
+        def words(name: str) -> set[str]:
+            return set(name.lower().replace(".", " ").split()) - _NAME_STOP_WORDS
+
+        nj_words = words(t.scheme_name)
+        return max(candidates, key=lambda k: len(words(k[1]) & nj_words))
 
     @staticmethod
     def _to_decimal(value: str) -> Decimal:

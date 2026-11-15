@@ -12,6 +12,8 @@ import StocksPage from './pages/stocks/StocksPage'
 import MFInvestmentTrackerPage from './pages/mutualfunds/MFInvestmentTrackerPage'
 import SpeedForcePage from './pages/alternative/SpeedForcePage'
 import RebalancePage from './pages/mutualfunds/RebalancePage'
+import MFAnalysisPage from './pages/mutualfunds/MFAnalysisPage'
+import StockReinvestmentPage from './pages/stocks/StockReinvestmentPage'
 
 export default function App() {
   return (
@@ -26,9 +28,11 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/dividends" element={<DividendsPage />} />
         <Route path="/stocks" element={<StocksPage />} />
+        <Route path="/stock-reinvestment" element={<StockReinvestmentPage />} />
         <Route path="/mf-investment" element={<MFInvestmentTrackerPage />} />
         <Route path="/speedforce" element={<SpeedForcePage />} />
         <Route path="/rebalance" element={<RebalancePage />} />
+        <Route path="/mf-analysis" element={<MFAnalysisPage />} />
       </Routes>
     </Layout>
   )
