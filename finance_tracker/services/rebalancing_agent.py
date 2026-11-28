@@ -1,11 +1,11 @@
 """
-Groq-powered portfolio rebalancing agent.
+LLM-powered portfolio rebalancing agent (provider from LLM_PROVIDER in .env).
 
 Takes PortfolioAnalysis output from Phase 3 and produces
 structured recommendations with confidence score and
 plain-English advisor explanation.
 
-Model: llama-3.3-70b-versatile (best reasoning on Groq)
+Model: set by ANTHROPIC_MODEL / GROQ_MODEL in .env
 """
 
 import json
@@ -13,14 +13,13 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date
 
-from groq import Groq
-
-from finance_tracker.config import settings
+from finance_tracker.services.llm_client import LLMClient, get_llm_client
 from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
 
 logger = logging.getLogger(__name__)
 
-MODEL = "openai/gpt-oss-120b"
+REPORT_MAX_TOKENS = 4000
+REPORT_TEMPERATURE = 0.3
 
 
 # ------------------------------------------------------------------
@@ -67,18 +66,18 @@ class RebalancingReport:
 
 class RebalancingAgent:
 
-    def __init__(self):
-        self._client = Groq(api_key=settings.groq_api_key)
+    def __init__(self, client: LLMClient | None = None):
+        self._client = client
 
     def generate_report(self, analysis: PortfolioAnalysis) -> RebalancingReport:
         context = self._build_context(analysis)
-        logger.info("Calling Groq for rebalancing report (owner=%s)", analysis.owner)
+        logger.info("Calling the LLM for rebalancing report (owner=%s)", analysis.owner)
 
         try:
-            raw = self._call_groq(context)
+            raw = self._call_llm(context)
             report = self._parse_response(raw, analysis)
         except Exception as exc:
-            logger.error("Groq agent failed: %s", exc)
+            logger.error("Rebalancing agent failed: %s", exc)
             report = RebalancingReport(
                 owner=analysis.owner,
                 report_date=date.today(),
@@ -216,28 +215,23 @@ Respond ONLY with a valid JSON object. No preamble, no markdown, no explanation 
         return context
 
     # ------------------------------------------------------------------
-    # Groq call
+    # LLM call
     # ------------------------------------------------------------------
 
-    def _call_groq(self, context: str) -> dict:
-        response = self._client.chat.completions.create(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a SEBI-registered fee-only financial advisor in India. "
-                        "You give specific, actionable portfolio advice. "
-                        "You always respond with valid JSON only — no markdown, no preamble."
-                    ),
-                },
-                {"role": "user", "content": context},
-            ],
-            temperature=0.3,
-            max_tokens=4000,
+    def _call_llm(self, context: str) -> dict:
+        if self._client is None:
+            self._client = get_llm_client()
+        reply = self._client.complete(
+            system=(
+                "You are a SEBI-registered fee-only financial advisor in India. "
+                "You give specific, actionable portfolio advice. "
+                "You always respond with valid JSON only, no markdown, no preamble."
+            ),
+            messages=[{"role": "user", "content": context}],
+            max_tokens=REPORT_MAX_TOKENS,
+            temperature=REPORT_TEMPERATURE,
         )
-
-        raw_text = response.choices[0].message.content.strip()
+        raw_text = reply.text.strip()
 
         # Strip markdown code fences if present
         if raw_text.startswith("```"):

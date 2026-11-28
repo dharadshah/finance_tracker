@@ -5,11 +5,13 @@ POST /api/stocks/advisor/chat      ask the AI advisor about the Zerodha portfoli
 GET  /api/stocks/advisor/context   the exact portfolio text the advisor sees
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from finance_tracker.api.routers.mf_advisor import ChatRequest, ChatResponse
-from finance_tracker.constants.advisor_chat import DEFAULT_OWNER
+from finance_tracker.api.cancellable import run_cancellable
+from finance_tracker.constants.advisor_chat import DEFAULT_OWNER, STOPPED_STATUS_CODE
 from finance_tracker.services.advisor_chat_service import (
+    AdvisorCancelled,
     AdvisorError,
     AdvisorUnavailableError,
     ChatTurn,
@@ -25,12 +27,18 @@ def get_context(owner: str = DEFAULT_OWNER):
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
+async def chat(request: ChatRequest, http_request: Request):
     history = [ChatTurn(role=m.role, content=m.content) for m in request.messages]
     try:
-        result = StockAdvisorChatService().chat(request.owner, history, request.benchmark)
+        result = await run_cancellable(
+            http_request, request.request_id,
+            lambda token: StockAdvisorChatService().chat(request.owner, history, request.benchmark, cancel=token),
+        )
+    except AdvisorCancelled as exc:
+        raise HTTPException(status_code=STOPPED_STATUS_CODE, detail=str(exc))
     except AdvisorError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except AdvisorUnavailableError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-    return ChatResponse(reply=result.reply, model=result.model, generated_at=result.generated_at)
+    return ChatResponse(reply=result.reply, model=result.model, generated_at=result.generated_at,
+                        tools_used=result.tools_used)

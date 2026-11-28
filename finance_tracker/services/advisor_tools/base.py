@@ -1,0 +1,72 @@
+"""
+Interface for advisor tools and the registry that runs them.
+
+A tool is a small read-only lookup against the local database. The LLM client
+sends every tool's spec to the model, the model asks for a tool by name, and
+ToolRegistry.execute runs it and returns JSON text for the model to read.
+Errors are returned to the model as text (is_error=True) so it can retry or
+explain, instead of failing the whole chat.
+"""
+
+import json
+import logging
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from finance_tracker.constants.advisor_tools import ToolMessages
+
+logger = logging.getLogger(__name__)
+
+
+class ToolError(Exception):
+    """Bad input or nothing found. The message goes back to the model."""
+
+
+@dataclass
+class ToolResult:
+    content:  str
+    is_error: bool = False
+
+
+class AdvisorTool(ABC):
+    name:         str = ""
+    description:  str = ""
+    input_schema: dict = {}
+
+    def spec(self) -> dict:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+
+    @abstractmethod
+    def run(self, args: dict) -> dict | list:
+        """Return JSON-serialisable data. Raise ToolError for problems the model should see."""
+
+
+class ToolRegistry:
+
+    def __init__(self, tools: list[AdvisorTool]):
+        self._tools = {t.name: t for t in tools}
+
+    def __bool__(self) -> bool:
+        return bool(self._tools)
+
+    def names(self) -> list[str]:
+        return list(self._tools)
+
+    def specs(self) -> list[dict]:
+        return [t.spec() for t in self._tools.values()]
+
+    def execute(self, name: str, args: dict | None) -> ToolResult:
+        tool = self._tools.get(name)
+        if tool is None:
+            return ToolResult(ToolMessages.UNKNOWN_TOOL.format(name=name), is_error=True)
+        if not isinstance(args, dict):
+            return ToolResult(ToolMessages.BAD_INPUT.format(name=name, error="expected an object"), is_error=True)
+        try:
+            data = tool.run(args)
+        except ToolError as exc:
+            return ToolResult(str(exc), is_error=True)
+        except Exception as exc:
+            logger.exception("Advisor tool %s failed", name)
+            return ToolResult(ToolMessages.FAILED.format(name=name, error=exc), is_error=True)
+        logger.info("Advisor tool %s(%s) ran", name, args)
+        return ToolResult(json.dumps(data, default=str))

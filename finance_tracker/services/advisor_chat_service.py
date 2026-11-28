@@ -1,5 +1,6 @@
 """
-Advisor chats (Groq).
+Advisor chats. The model comes from LLM_PROVIDER in .env (Anthropic Claude by
+default, Groq as an alternative), through services/llm_client.py.
 
 - AdvisorChatService: mutual funds. Context = holdings, allocation and FIFO
   tax lots (AdvisorContextBuilder) plus everything the MF Portfolio Analysis
@@ -7,22 +8,21 @@ Advisor chats (Groq).
 - StockAdvisorChatService: Zerodha stocks. Context = everything the Stock
   Analysis page shows plus the risk profile.
 
+The MF advisor can also call tools (services/advisor_tools) to look up details
+the summary leaves out, such as which portfolio and folio hold a given fund.
+
 Each request rebuilds the context from the database. The server keeps no chat
 state; the page sends the history.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
-from groq import Groq
 from sqlalchemy import select
 
-from finance_tracker.config import settings
 from finance_tracker.constants.advisor_chat import (
     ADVISOR_MAX_TOKENS,
-    ADVISOR_MODEL,
-    ADVISOR_REASONING_EFFORT,
     ADVISOR_SYSTEM_PROMPT,
     ADVISOR_TEMPERATURE,
     MAX_HISTORY_MESSAGES,
@@ -46,7 +46,17 @@ from finance_tracker.services.advisor_context_builder import (
     InvestorProfile,
     rs,
 )
+from finance_tracker.services.advisor_tools import ToolRegistry, mf_advisor_tools
 from finance_tracker.services.analysis_context_formatter import AnalysisContextFormatter
+from finance_tracker.services.cancellation import CancelToken
+from finance_tracker.services.llm_client import (
+    LLMCallError,
+    LLMCancelled,
+    LLMClient,
+    LLMConfigError,
+    LLMReply,
+    get_llm_client,
+)
 from finance_tracker.services.portfolio_analytics import AssetType, PortfolioAnalysisService
 from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis, PortfolioAnalyzer
 from finance_tracker.services.tax_lot_calculator import PortfolioTaxSummary, TaxLotCalculator
@@ -60,6 +70,10 @@ class AdvisorError(Exception):
 
 class AdvisorUnavailableError(Exception):
     """The LLM call failed."""
+
+
+class AdvisorCancelled(Exception):
+    """The user pressed Stop."""
 
 
 @dataclass
@@ -80,6 +94,7 @@ class AdvisorReply:
     reply:        str
     model:        str
     generated_at: datetime
+    tools_used:   list[str] = field(default_factory=list)
 
 
 def _tax_placeholders() -> dict:
@@ -97,29 +112,42 @@ def _tax_placeholders() -> dict:
 # ------------------------------------------------------------------
 
 class BaseAdvisorChat:
-    """Validation, the Groq call and profile loading shared by both advisors."""
+    """Validation, the LLM call and profile loading shared by both advisors."""
 
     PROMPT: str = ""
     NO_HOLDINGS_MESSAGE: str = AdvisorMessages.NO_HOLDINGS
 
-    def __init__(self, client: Groq | None = None,
+    def __init__(self, client: LLMClient | None = None,
                  analysis_service: PortfolioAnalysisService | None = None,
-                 analysis_formatter: AnalysisContextFormatter | None = None):
+                 analysis_formatter: AnalysisContextFormatter | None = None,
+                 tools: ToolRegistry | None = None):
         self._client = client
         self._analysis = analysis_service or PortfolioAnalysisService()
         self._formatter = analysis_formatter or AnalysisContextFormatter()
+        self._tools = tools if tools is not None else ToolRegistry([])
 
-    def chat(self, owner: str, history: list[ChatTurn], benchmark: str = Benchmark.TOTAL) -> AdvisorReply:
+    def chat(self, owner: str, history: list[ChatTurn], benchmark: str = Benchmark.TOTAL,
+             cancel: CancelToken | None = None) -> AdvisorReply:
         self._validate(history)
+        self._check(cancel)
         context = self.build_context(owner, benchmark)
+        self._check(cancel)          # building the context takes a moment; skip the LLM if stopped
         if context is None:
             raise AdvisorError(self.NO_HOLDINGS_MESSAGE.format(owner=owner))
 
         system = self.PROMPT.format(owner=owner, context=context, **_tax_placeholders())
-        messages = [{"role": ChatRole.SYSTEM, "content": system}]
-        messages += [{"role": t.role, "content": t.content.strip()} for t in history[-MAX_HISTORY_MESSAGES:]]
-        reply = self._call_llm(messages)
-        return AdvisorReply(reply=reply, model=ADVISOR_MODEL, generated_at=datetime.now())
+        turns = history[-MAX_HISTORY_MESSAGES:]
+        while turns and turns[0].role != ChatRole.USER:     # providers expect a user turn first
+            turns = turns[1:]
+        messages = [{"role": t.role, "content": t.content.strip()} for t in turns]
+        reply = self._call_llm(system, messages, cancel)
+        return AdvisorReply(reply=reply.text, model=reply.model, generated_at=datetime.now(),
+                            tools_used=list(reply.tools_used))
+
+    @staticmethod
+    def _check(cancel: CancelToken | None) -> None:
+        if cancel is not None and cancel.cancelled:
+            raise AdvisorCancelled(AdvisorMessages.STOPPED)
 
     def build_context(self, owner: str, benchmark: str) -> str | None:
         """Plain-text portfolio context, or None when there are no holdings."""
@@ -141,31 +169,32 @@ class BaseAdvisorChat:
         if len(history[-1].content) > MAX_USER_MESSAGE_CHARS:
             raise AdvisorError(AdvisorMessages.MESSAGE_TOO_LONG.format(limit=MAX_USER_MESSAGE_CHARS))
 
-    def _get_client(self) -> Groq:
+    def _get_client(self) -> LLMClient:
         if self._client is None:
-            if not settings.groq_api_key:
-                raise AdvisorError(AdvisorMessages.NO_API_KEY)
-            self._client = Groq(api_key=settings.groq_api_key)
+            try:
+                self._client = get_llm_client()
+            except LLMConfigError as exc:
+                raise AdvisorError(str(exc)) from exc
         return self._client
 
-    def _call_llm(self, messages: list[dict]) -> str:
+    def _call_llm(self, system: str, messages: list[dict],
+                  cancel: CancelToken | None = None) -> LLMReply:
         client = self._get_client()
         try:
-            response = client.chat.completions.create(
-                model=ADVISOR_MODEL,
-                messages=messages,
-                temperature=ADVISOR_TEMPERATURE,
-                max_completion_tokens=ADVISOR_MAX_TOKENS,
-                reasoning_effort=ADVISOR_REASONING_EFFORT,
-            )
-        except Exception as exc:
+            if self._tools:
+                reply = client.complete_with_tools(system, messages, self._tools,
+                                                   max_tokens=ADVISOR_MAX_TOKENS,
+                                                   temperature=ADVISOR_TEMPERATURE, cancel=cancel)
+            else:
+                reply = client.complete(system, messages, max_tokens=ADVISOR_MAX_TOKENS,
+                                        temperature=ADVISOR_TEMPERATURE, cancel=cancel)
+        except LLMCancelled as exc:
+            logger.info("Advisor request stopped by the user")
+            raise AdvisorCancelled(AdvisorMessages.STOPPED) from exc
+        except LLMCallError as exc:
             logger.error("Advisor LLM call failed: %s", exc)
             raise AdvisorUnavailableError(AdvisorMessages.LLM_FAILED.format(error=exc)) from exc
-
-        content = (response.choices[0].message.content or "").strip()
-        if not content:
-            raise AdvisorUnavailableError(AdvisorMessages.EMPTY_REPLY)
-        return content
+        return reply
 
     @staticmethod
     def _load_profile(owner: str) -> InvestorProfile | None:
@@ -196,11 +225,13 @@ class AdvisorChatService(BaseAdvisorChat):
         analyzer: PortfolioAnalyzer | None = None,
         tax_calculator: TaxLotCalculator | None = None,
         context_builder: AdvisorContextBuilder | None = None,
-        client: Groq | None = None,
+        client: LLMClient | None = None,
         analysis_service: PortfolioAnalysisService | None = None,
         analysis_formatter: AnalysisContextFormatter | None = None,
+        tools: ToolRegistry | None = None,
     ):
-        super().__init__(client, analysis_service, analysis_formatter)
+        super().__init__(client, analysis_service, analysis_formatter,
+                         tools if tools is not None else mf_advisor_tools())
         self._analyzer = analyzer or PortfolioAnalyzer()
         self._tax_calculator = tax_calculator or TaxLotCalculator()
         self._context_builder = context_builder or AdvisorContextBuilder()

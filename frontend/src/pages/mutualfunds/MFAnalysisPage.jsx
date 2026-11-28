@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useOwner } from '../../context/OwnerContext'
-import { getAdvisorSnapshot, sendAdvisorChat } from '../../api/advisor'
+import { cancelAdvisorChat, getAdvisorSnapshot, sendAdvisorChat } from '../../api/advisor'
 import { ADVISOR_LABELS as L, SUGGESTED_QUESTIONS } from '../../constants/advisor'
 import AdvisorChatPanel from '../../components/advisor/AdvisorChatPanel'
 
@@ -241,7 +241,13 @@ export default function MFAnalysisPage() {
         </div>
 
         <div className="xl:col-span-2">
-          <AdvisorChatPanel key={owner} owner={owner} onSend={sendAdvisorChat} suggestions={SUGGESTED_QUESTIONS} />
+          <AdvisorChatPanel
+            key={owner}
+            owner={owner}
+            onSend={(o, messages, opts) => sendAdvisorChat(o, messages, undefined, opts)}
+            onCancel={cancelAdvisorChat}
+            suggestions={SUGGESTED_QUESTIONS}
+          />
         </div>
       </div>
     </div>

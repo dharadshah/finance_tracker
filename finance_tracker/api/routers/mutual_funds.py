@@ -466,7 +466,7 @@ def run_rebalancing_analysis(owner: str = "Dhara"):
     """
     Runs the full rebalancing pipeline:
     1. Portfolio analysis (Phase 3)
-    2. Groq LLM agent (Phase 4)
+    2. LLM agent (Phase 4; provider from LLM_PROVIDER)
     Returns structured recommendations with advisor explanation.
     """
     from finance_tracker.services.portfolio_analyzer import PortfolioAnalyzer

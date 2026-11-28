@@ -1,0 +1,210 @@
+"""
+One interface over the LLM providers (Anthropic Claude, Groq), chosen with
+LLM_PROVIDER in .env. Used by the advisor chats and the rebalancing agent.
+
+    client = get_llm_client()
+    reply = client.complete(system="...", messages=[{"role": "user", "content": "..."}])
+
+complete_with_tools() also lets the model call advisor tools (read-only lookups
+in the local database) before it answers. Anthropic runs the tool loop; Groq
+answers from the prompt alone for now.
+"""
+
+import logging
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+from finance_tracker.config import settings
+from finance_tracker.constants.advisor_tools import MAX_TOOL_ROUNDS
+from finance_tracker.services.advisor_tools.base import ToolRegistry
+from finance_tracker.services.cancellation import CancelToken, OperationCancelled
+from finance_tracker.constants.llm import (
+    ANTHROPIC_MAX_TOKENS,
+    ANTHROPIC_STOP_TOOL_USE,
+    GROQ_REASONING_EFFORT,
+    LLM_TIMEOUT_SECONDS,
+    LLMMessages,
+    LLMProvider,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class LLMConfigError(Exception):
+    """Provider, key or package is not set up. The user can fix it."""
+
+
+class LLMCallError(Exception):
+    """The provider call failed or returned nothing."""
+
+
+class LLMCancelled(OperationCancelled):
+    """Stopped by the user; the provider connection was closed."""
+
+
+@dataclass
+class LLMReply:
+    text:       str
+    model:      str
+    tools_used: list[str] = field(default_factory=list)
+
+
+class LLMClient(ABC):
+    provider: str = ""
+
+    @abstractmethod
+    def complete(self, system: str, messages: list[dict], max_tokens: int,
+                 temperature: float | None = None, cancel: CancelToken | None = None) -> LLMReply:
+        """messages: [{"role": "user" | "assistant", "content": str}], starting with a user turn.
+        The answer is streamed; if `cancel` is set the stream is closed and LLMCancelled raised,
+        so the provider stops generating."""
+
+    def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
+                            max_tokens: int, temperature: float | None = None,
+                            cancel: CancelToken | None = None) -> LLMReply:
+        """Like complete(), but the model may call `tools` first. Providers without
+        tool support answer from the prompt alone."""
+        return self.complete(system, messages, max_tokens, temperature, cancel)
+
+
+class AnthropicLLMClient(LLMClient):
+    provider = LLMProvider.ANTHROPIC
+
+    def __init__(self, api_key: str, model: str):
+        try:
+            import anthropic
+        except ImportError as exc:
+            raise LLMConfigError(LLMMessages.NOT_INSTALLED.format(package="anthropic")) from exc
+        self._client = anthropic.Anthropic(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS)
+        self.model = model
+
+    def complete(self, system: str, messages: list[dict], max_tokens: int,
+                 temperature: float | None = None, cancel: CancelToken | None = None) -> LLMReply:
+        # temperature is not sent: Claude models with adaptive thinking manage it themselves
+        text, model, _ = self._stream(system, messages, max_tokens, cancel)
+        return self._reply(text, model)
+
+    def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
+                            max_tokens: int, temperature: float | None = None,
+                            cancel: CancelToken | None = None) -> LLMReply:
+        if not tools:
+            return self.complete(system, messages, max_tokens, temperature, cancel)
+        conversation = list(messages)
+        used: list[str] = []
+        text, model = "", self.model
+        for round_no in range(MAX_TOOL_ROUNDS + 1):
+            extra: dict = {"tools": tools.specs()}
+            if round_no == MAX_TOOL_ROUNDS:
+                extra["tool_choice"] = {"type": "none"}     # out of rounds: answer with what it has
+            text, model, final = self._stream(system, conversation, max_tokens, cancel, **extra)
+            if final is None or getattr(final, "stop_reason", None) != ANTHROPIC_STOP_TOOL_USE:
+                break
+            results = []
+            for block in final.content:
+                if getattr(block, "type", "") != "tool_use":
+                    continue
+                if cancel is not None and cancel.cancelled:
+                    raise LLMCancelled(cancel.request_id)
+                result = tools.execute(block.name, block.input)
+                used.append(block.name)
+                results.append({"type": "tool_result", "tool_use_id": block.id,
+                                "content": result.content, "is_error": result.is_error})
+            # the assistant turn goes back unchanged (thinking blocks included), then the results
+            conversation += [{"role": "assistant", "content": final.content},
+                             {"role": "user", "content": results}]
+        reply = self._reply(text, model)
+        reply.tools_used = used
+        return reply
+
+    def _stream(self, system: str, messages: list[dict], max_tokens: int,
+                cancel: CancelToken | None, **extra) -> tuple[str, str, object | None]:
+        """One streamed request. Returns (text, model, final message or None)."""
+        parts: list[str] = []
+        model = self.model
+        final = None
+        try:
+            with self._client.messages.stream(
+                model=self.model,
+                system=system,
+                messages=messages,
+                max_tokens=max(max_tokens, ANTHROPIC_MAX_TOKENS),
+                **extra,
+            ) as stream:
+                for event in stream:
+                    if cancel is not None and cancel.cancelled:
+                        raise LLMCancelled(cancel.request_id)   # leaving the block closes the connection
+                    if getattr(event, "type", "") == "content_block_delta" and \
+                            getattr(event.delta, "type", "") == "text_delta":
+                        parts.append(event.delta.text)
+                    elif getattr(event, "type", "") == "message_start":
+                        model = getattr(event.message, "model", model)
+                if hasattr(stream, "get_final_message"):
+                    final = stream.get_final_message()
+        except LLMCancelled:
+            raise
+        except Exception as exc:
+            raise LLMCallError(LLMMessages.CALL_FAILED.format(provider="Anthropic", error=exc)) from exc
+        return "".join(parts).strip(), model, final
+
+    @staticmethod
+    def _reply(text: str, model: str) -> LLMReply:
+        if not text:
+            raise LLMCallError(LLMMessages.EMPTY_REPLY.format(provider="Anthropic"))
+        return LLMReply(text=text, model=model)
+
+
+class GroqLLMClient(LLMClient):
+    provider = LLMProvider.GROQ
+
+    def __init__(self, api_key: str, model: str):
+        try:
+            from groq import Groq
+        except ImportError as exc:
+            raise LLMConfigError(LLMMessages.NOT_INSTALLED.format(package="groq")) from exc
+        self._client = Groq(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS)
+        self.model = model
+
+    def complete(self, system: str, messages: list[dict], max_tokens: int,
+                 temperature: float | None = None, cancel: CancelToken | None = None) -> LLMReply:
+        kwargs = {"temperature": temperature} if temperature is not None else {}
+        parts: list[str] = []
+        stream = None
+        try:
+            stream = self._client.chat.completions.create(
+                model=self.model,
+                messages=[{"role": "system", "content": system}, *messages],
+                max_completion_tokens=max_tokens,
+                reasoning_effort=GROQ_REASONING_EFFORT,
+                stream=True,
+                **kwargs,
+            )
+            for chunk in stream:
+                if cancel is not None and cancel.cancelled:
+                    raise LLMCancelled(cancel.request_id)
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    parts.append(chunk.choices[0].delta.content)
+        except LLMCancelled:
+            raise
+        except Exception as exc:
+            raise LLMCallError(LLMMessages.CALL_FAILED.format(provider="Groq", error=exc)) from exc
+        finally:
+            if stream is not None and hasattr(stream, "close"):
+                stream.close()
+        text = "".join(parts).strip()
+        if not text:
+            raise LLMCallError(LLMMessages.EMPTY_REPLY.format(provider="Groq"))
+        return LLMReply(text=text, model=self.model)
+
+
+def get_llm_client(provider: str | None = None) -> LLMClient:
+    """Client for the configured provider. Raises LLMConfigError if it is not set up."""
+    provider = (provider or settings.llm_provider or "").strip().lower()
+    if provider == LLMProvider.ANTHROPIC:
+        if not settings.anthropic_api_key:
+            raise LLMConfigError(LLMMessages.NO_API_KEY.format(key="ANTHROPIC_API_KEY", provider=provider))
+        return AnthropicLLMClient(settings.anthropic_api_key, settings.anthropic_model)
+    if provider == LLMProvider.GROQ:
+        if not settings.groq_api_key:
+            raise LLMConfigError(LLMMessages.NO_API_KEY.format(key="GROQ_API_KEY", provider=provider))
+        return GroqLLMClient(settings.groq_api_key, settings.groq_model)
+    raise LLMConfigError(LLMMessages.UNKNOWN_PROVIDER.format(options=", ".join(LLMProvider.ALL), value=provider))

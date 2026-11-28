@@ -2,6 +2,7 @@ export const ADVISOR_API = {
   SNAPSHOT: '/mf/advisor/snapshot',
   CHAT: '/mf/advisor/chat',
   STOCK_CHAT: '/stocks/advisor/chat',
+  CANCEL: (requestId) => `/advisor/cancel/${requestId}`,
 }
 
 export const ADVISOR_ROLES = {
@@ -60,6 +61,8 @@ export const ADVISOR_LABELS = {
   CHAT_THINKING: 'Advisor is reviewing your portfolio...',
   CHAT_CLEAR: 'Clear chat',
   SEND: 'Send',
+  STOP: 'Stop',
+  STOPPED: 'Stopped. Your question is back in the box; edit it or send it again.',
   REFRESH: 'Refresh data',
   LOADING: 'Loading portfolio...',
   LOAD_FAILED: 'Could not load the portfolio analysis.',

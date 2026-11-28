@@ -1,6 +1,10 @@
 // Advisor chat panel shared by the MF Analysis page and the Stock / MF Portfolio
 // Analysis pages. Chat history lives here; give the panel key={owner} so it resets
 // when the owner changes.
+//
+// onSend(owner, messages, { signal, requestId }) must pass `signal` to axios.
+// With onCancel(requestId) set, a Stop button replaces Send while the advisor is
+// working: it aborts the request and asks the backend to stop the AI call.
 import { useEffect, useRef, useState } from 'react'
 import {
   ADVISOR_LABELS as L,
@@ -17,12 +21,15 @@ export default function AdvisorChatPanel({
   subtitle = L.CHAT_SUBTITLE,
   placeholder = L.CHAT_PLACEHOLDER,
   heightClass = 'h-[calc(100vh-4rem)] sticky top-8',
+  onCancel,
 }) {
   const [messages, setMessages] = useState([])
   const [input, setInput]       = useState('')
   const [sending, setSending]   = useState(false)
   const [error, setError]       = useState(null)
+  const [notice, setNotice]     = useState(null)
   const bottomRef = useRef(null)
+  const pendingRef = useRef(null)     // { controller, requestId, content, before } of the request in flight
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -32,21 +39,43 @@ export default function AdvisorChatPanel({
     const content = text.trim()
     if (!content || sending) return
     const next = [...messages, { role: ADVISOR_ROLES.USER, content }]
+    const controller = new AbortController()
+    const requestId = newRequestId()
+    const pending = { controller, requestId, content, before: messages }
+    pendingRef.current = pending
     setMessages(next)
     setInput('')
     setError(null)
+    setNotice(null)
     setSending(true)
     try {
-      const data = await onSend(owner, next.slice(-MAX_HISTORY_SENT))
+      const data = await onSend(owner, next.slice(-MAX_HISTORY_SENT), { signal: controller.signal, requestId })
+      if (pendingRef.current !== pending) return          // stopped meanwhile
       setMessages([...next, { role: ADVISOR_ROLES.ASSISTANT, content: data.reply }])
     } catch (e) {
+      if (pendingRef.current !== pending || controller.signal.aborted) return   // Stop already handled it
       setError(e.response?.data?.detail || L.CHAT_FAILED)
       // Put the question back so it can be resent
       setMessages(messages)
       setInput(content)
     } finally {
-      setSending(false)
+      if (pendingRef.current === pending) {
+        pendingRef.current = null
+        setSending(false)
+      }
     }
+  }
+
+  function stop() {
+    const pending = pendingRef.current
+    if (!pending) return
+    pendingRef.current = null
+    pending.controller.abort()                              // drop the HTTP request
+    onCancel?.(pending.requestId)?.catch?.(() => {})        // and stop the AI call on the server
+    setMessages(pending.before)
+    setInput(pending.content)
+    setSending(false)
+    setNotice(L.STOPPED)
   }
 
   function onKeyDown(e) {
@@ -65,7 +94,7 @@ export default function AdvisorChatPanel({
         </div>
         {messages.length > 0 && (
           <button
-            onClick={() => { setMessages([]); setError(null) }}
+            onClick={() => { setMessages([]); setError(null); setNotice(null) }}
             disabled={sending}
             className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50"
           >
@@ -111,6 +140,7 @@ export default function AdvisorChatPanel({
 
         {sending && <div className="text-sm text-gray-500">{L.CHAT_THINKING}</div>}
         {error && <div className="p-3 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>}
+        {notice && <div className="p-3 bg-gray-50 border border-gray-200 text-gray-600 rounded-lg text-sm">{notice}</div>}
         <div ref={bottomRef} />
       </div>
 
@@ -125,15 +155,30 @@ export default function AdvisorChatPanel({
         />
         <div className="flex items-center justify-between mt-2">
           <span className="text-xs text-gray-400 pr-3">{L.DISCLAIMER}</span>
-          <button
-            onClick={() => send(input)}
-            disabled={sending || !input.trim()}
-            className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-50 shrink-0"
-          >
-            {L.SEND}
-          </button>
+          {sending && onCancel ? (
+            <button
+              onClick={stop}
+              className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 text-sm font-medium shrink-0"
+            >
+              {L.STOP}
+            </button>
+          ) : (
+            <button
+              onClick={() => send(input)}
+              disabled={sending || !input.trim()}
+              className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-50 shrink-0"
+            >
+              {L.SEND}
+            </button>
+          )}
         </div>
       </div>
     </div>
   )
+}
+
+function newRequestId() {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }

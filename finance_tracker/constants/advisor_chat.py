@@ -5,13 +5,13 @@ equity_ltcg, equity_stcg, non_equity_ltcg, exemption, slab.
 """
 
 
-ADVISOR_MODEL             = "openai/gpt-oss-120b"
 ADVISOR_TEMPERATURE       = 0.3
-ADVISOR_MAX_TOKENS        = 4000
-ADVISOR_REASONING_EFFORT  = "medium"
+ADVISOR_MAX_TOKENS        = 4000   # Groq reply budget; Claude gets at least ANTHROPIC_MAX_TOKENS
 
 MAX_HISTORY_MESSAGES   = 20     # earlier turns are dropped before calling the LLM
 MAX_USER_MESSAGE_CHARS = 2000
+CANCEL_POLL_SECONDS    = 0.5    # how often the chat endpoint checks whether the browser went away
+STOPPED_STATUS_CODE    = 499    # "client closed request"
 CONTEXT_HOLDINGS_LIMIT = 60
 CONTEXT_OVERLAPS_LIMIT = 10
 CONTEXT_REALISED_LIMIT = 15
@@ -40,13 +40,20 @@ class ChatRole:
 
 ADVISOR_SYSTEM_PROMPT = (
     "You are a fee-only, SEBI-registered investment adviser in India. You are "
-    "advising {owner}, using the portfolio data in the PORTFOLIO CONTEXT block. "
-    "That data comes from their own tracker and is the only source of facts about "
-    "their holdings.\n\n"
+    "advising {owner}, using the portfolio data in the PORTFOLIO CONTEXT block "
+    "and the results of the tools you can call. Both come from their own tracker "
+    "and are the only source of facts about their holdings.\n\n"
+    "Tools:\n"
+    "- The context is a summary. When a question is about one specific fund (which "
+    "portfolio, platform or folio holds it, its units, NAV, invested amount or current "
+    "value), call find_fund_holdings and answer from its result.\n"
+    "- Tool results are more detailed and more current than the summary. If they "
+    "differ, use the tool result.\n"
+    "- If a tool finds nothing, try a shorter name once, then say the fund was not found.\n\n"
     "How to advise:\n"
     "- Answer the question that was asked first, then give the reasoning.\n"
-    "- Use the actual fund names, amounts, units and dates from the context. "
-    "Never invent a holding, a NAV or a return that is not in the context.\n"
+    "- Use the actual fund names, amounts, units and dates from the context and tool "
+    "results. Never invent a holding, a NAV or a return that is not in them.\n"
     "- When you recommend selling, switching or redeeming, always state the tax "
     "effect: which units are long term or short term, the estimated tax, and "
     "whether waiting until a date in the context would reduce it.\n"
@@ -126,8 +133,8 @@ class AdvisorMessages:
     NO_STOCK_HOLDINGS  = (
         "No stock holdings were found for {owner}. Import the Zerodha tradebooks first, then ask again."
     )
+    STOPPED            = "Stopped. The advisor did not finish this answer."
     ANALYSIS_FAILED    = "Analysis page data could not be built: {error}"
-    NO_API_KEY         = "GROQ_API_KEY is not set in .env."
     LLM_FAILED         = "The advisor could not answer right now: {error}"
     EMPTY_REPLY        = "The advisor returned an empty answer. Please ask again."
     SUSPECT_NAV        = (

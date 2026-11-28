@@ -30,7 +30,7 @@ export default function PortfolioAnalysisPage({ asset }) {
   const [compare, setCompare] = useState('')
   const [topN, setTopN] = useState(MOVERS_RANGE.default)
   const [chatOpen, setChatOpen] = useState(false)
-  const sendChat = (o, messages) => (isFunds ? sendAdvisorChat : sendStockAdvisorChat)(o, messages, benchmark)
+  const sendChat = (o, messages, opts) => (isFunds ? sendAdvisorChat : sendStockAdvisorChat)(o, messages, benchmark, opts)
 
   useEffect(() => {
     let live = true

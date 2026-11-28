@@ -1,0 +1,276 @@
+"""Tests for the LLM provider layer (Anthropic Claude and Groq)."""
+
+from types import SimpleNamespace as NS
+
+import pytest
+
+from finance_tracker.config import settings
+from finance_tracker.services import llm_client
+from finance_tracker.services.llm_client import (
+    AnthropicLLMClient,
+    GroqLLMClient,
+    LLMCallError,
+    LLMConfigError,
+    get_llm_client,
+)
+
+
+@pytest.fixture
+def cfg(monkeypatch):
+    def _set(**kw):
+        for k, v in kw.items():
+            monkeypatch.setattr(settings, k, v)
+    return _set
+
+
+class FakeStream:
+    """Stands in for anthropic's MessageStream context manager."""
+
+    def __init__(self, events, on_event=None):
+        self.events = events
+        self.on_event = on_event
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.closed = True
+        return False
+
+    def __iter__(self):
+        for i, e in enumerate(self.events):
+            if self.on_event:
+                self.on_event(i)
+            yield e
+
+
+def text_delta(t):
+    return NS(type="content_block_delta", delta=NS(type="text_delta", text=t))
+
+
+def thinking_delta(t):
+    return NS(type="content_block_delta", delta=NS(type="thinking_delta", thinking=t))
+
+
+def test_anthropic_is_selected_and_keeps_only_text(cfg, monkeypatch):
+    cfg(llm_provider="anthropic", anthropic_api_key="sk-ant-test", anthropic_model="claude-sonnet-5-5")
+    client = get_llm_client()
+    assert isinstance(client, AnthropicLLMClient)
+    captured = {}
+    events = [NS(type="message_start", message=NS(model="claude-sonnet-5-5")),
+              thinking_delta("private reasoning"), text_delta("Sell the short-term lots "), text_delta("after 5 Dec.")]
+
+    def stream(**kw):
+        captured.update(kw)
+        return FakeStream(events)
+
+    monkeypatch.setattr(client._client.messages, "stream", stream)
+    reply = client.complete("system prompt", [{"role": "user", "content": "hi"}], max_tokens=4000, temperature=0.3)
+    assert reply.text == "Sell the short-term lots after 5 Dec." and reply.model == "claude-sonnet-5-5"
+    assert captured["system"] == "system prompt" and captured["max_tokens"] >= 8000
+    assert "temperature" not in captured        # adaptive thinking models manage this themselves
+
+
+def test_anthropic_stop_closes_the_stream(cfg, monkeypatch):
+    from finance_tracker.services.cancellation import CancelToken
+    from finance_tracker.services.llm_client import LLMCancelled
+    cfg(llm_provider="anthropic", anthropic_api_key="sk-ant-test")
+    client = get_llm_client()
+    token = CancelToken("req-1")
+    fake = FakeStream([text_delta(f"part {i} ") for i in range(100)],
+                      on_event=lambda i: token.cancel() if i == 3 else None)
+    monkeypatch.setattr(client._client.messages, "stream", lambda **kw: fake)
+    with pytest.raises(LLMCancelled):
+        client.complete("s", [{"role": "user", "content": "hi"}], max_tokens=100, cancel=token)
+    assert fake.closed
+
+
+def test_anthropic_errors_become_call_errors(cfg, monkeypatch):
+    cfg(llm_provider="anthropic", anthropic_api_key="sk-ant-test")
+    client = get_llm_client()
+
+    def boom(**kw):
+        raise RuntimeError("overloaded")
+
+    monkeypatch.setattr(client._client.messages, "stream", boom)
+    with pytest.raises(LLMCallError, match="Anthropic request failed: overloaded"):
+        client.complete("s", [{"role": "user", "content": "hi"}], max_tokens=100)
+
+
+def test_empty_anthropic_reply_is_an_error(cfg, monkeypatch):
+    cfg(llm_provider="anthropic", anthropic_api_key="sk-ant-test")
+    client = get_llm_client()
+    monkeypatch.setattr(client._client.messages, "stream", lambda **kw: FakeStream([thinking_delta("...")]))
+    with pytest.raises(LLMCallError, match="empty"):
+        client.complete("s", [{"role": "user", "content": "hi"}], max_tokens=100)
+
+
+def test_missing_anthropic_key_is_a_config_error(cfg):
+    cfg(llm_provider="anthropic", anthropic_api_key="")
+    with pytest.raises(LLMConfigError, match="ANTHROPIC_API_KEY is not set"):
+        get_llm_client()
+
+
+def test_unknown_provider_is_a_config_error(cfg):
+    cfg(llm_provider="openai")
+    with pytest.raises(LLMConfigError, match="must be one of"):
+        get_llm_client()
+
+
+class FakeGroqStream:
+    def __init__(self, chunks, on_chunk=None):
+        self.chunks, self.on_chunk, self.closed = chunks, on_chunk, False
+
+    def __iter__(self):
+        for i, c in enumerate(self.chunks):
+            if self.on_chunk:
+                self.on_chunk(i)
+            yield NS(choices=[NS(delta=NS(content=c))])
+
+    def close(self):
+        self.closed = True
+
+
+def test_groq_still_works_as_fallback(cfg, monkeypatch):
+    cfg(llm_provider="groq", groq_api_key="gsk-test", groq_model="openai/gpt-oss-120b")
+    client = get_llm_client()
+    assert isinstance(client, GroqLLMClient)
+    captured = {}
+    fake = FakeGroqStream(["o", "k"])
+
+    def create(**kw):
+        captured.update(kw)
+        return fake
+
+    monkeypatch.setattr(client._client.chat.completions, "create", create)
+    reply = client.complete("sys", [{"role": "user", "content": "hi"}], max_tokens=4000, temperature=0.3)
+    assert reply.text == "ok" and fake.closed and captured["stream"] is True
+    assert captured["messages"][0] == {"role": "system", "content": "sys"}
+
+
+def test_groq_stop_closes_the_stream(cfg, monkeypatch):
+    from finance_tracker.services.cancellation import CancelToken
+    from finance_tracker.services.llm_client import LLMCancelled
+    cfg(llm_provider="groq", groq_api_key="gsk-test")
+    client = get_llm_client()
+    token = CancelToken("req-2")
+    fake = FakeGroqStream(["a"] * 50, on_chunk=lambda i: token.cancel() if i == 2 else None)
+    monkeypatch.setattr(client._client.chat.completions, "create", lambda **kw: fake)
+    with pytest.raises(LLMCancelled):
+        client.complete("s", [{"role": "user", "content": "hi"}], max_tokens=100, cancel=token)
+    assert fake.closed
+
+
+def test_advisor_reports_missing_key_clearly(cfg):
+    from finance_tracker.services.advisor_chat_service import AdvisorError, BaseAdvisorChat
+    cfg(llm_provider="anthropic", anthropic_api_key="")
+    with pytest.raises(AdvisorError, match="ANTHROPIC_API_KEY"):
+        BaseAdvisorChat()._get_client()
+
+
+def test_advisor_drops_leading_assistant_turns(monkeypatch):
+    from finance_tracker.services.advisor_chat_service import ChatTurn, StockAdvisorChatService
+    from finance_tracker.services.llm_client import LLMReply
+    seen = {}
+
+    class Client:
+        def complete(self, system, messages, max_tokens, temperature=None, cancel=None):
+            seen["messages"] = messages
+            return LLMReply("ok", "m")
+
+    svc = StockAdvisorChatService(client=Client())
+    monkeypatch.setattr(svc, "build_context", lambda owner, benchmark: "CTX")
+    history = [ChatTurn("assistant", "old answer")] + [ChatTurn("user", "q")]
+    svc.chat("Dhara", history)
+    assert seen["messages"][0]["role"] == "user"
+
+
+def test_rebalancing_agent_uses_the_llm_client():
+    from finance_tracker.services.llm_client import LLMReply
+    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+
+    class Client:
+        def complete(self, system, messages, max_tokens, temperature=None, cancel=None):
+            return LLMReply('```json\n{"confidence_score": 80, "executive_summary": "ok"}\n```', "m")
+
+    assert RebalancingAgent(client=Client())._call_llm("context")["confidence_score"] == 80
+
+
+
+# ── Stop ──────────────────────────────────────────────────────────────────────
+
+def test_registry_cancels_only_running_requests():
+    from finance_tracker.services.cancellation import CancellationRegistry
+    reg = CancellationRegistry()
+    token = reg.register("abc")
+    assert reg.cancel("abc") and token.cancelled
+    reg.release(token)
+    assert not reg.cancel("abc")
+
+
+def test_stop_before_the_llm_call_skips_it(monkeypatch):
+    from finance_tracker.services.advisor_chat_service import AdvisorCancelled, ChatTurn, StockAdvisorChatService
+    from finance_tracker.services.cancellation import CancelToken
+    calls = []
+
+    class Client:
+        def complete(self, *a, **kw):
+            calls.append(1)
+
+    token = CancelToken("r")
+    svc = StockAdvisorChatService(client=Client())
+
+    def slow_context(owner, benchmark):
+        token.cancel()           # Stop pressed while the context is being built
+        return "CTX"
+
+    monkeypatch.setattr(svc, "build_context", slow_context)
+    with pytest.raises(AdvisorCancelled):
+        svc.chat("Dhara", [ChatTurn("user", "q")], cancel=token)
+    assert calls == []
+
+
+def test_stop_endpoint_ends_a_running_chat(monkeypatch):
+    import threading
+    import time
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import advisor_control, stock_advisor
+    from finance_tracker.services.advisor_chat_service import AdvisorCancelled
+
+    seen = {}
+
+    class SlowService:
+        def chat(self, owner, history, benchmark, cancel=None):
+            seen["started"] = True
+            for _ in range(200):                # up to 10 s
+                if cancel.cancelled:
+                    seen["stopped"] = True
+                    raise AdvisorCancelled("Stopped.")
+                time.sleep(0.05)
+            raise AssertionError("never stopped")
+
+    monkeypatch.setattr(stock_advisor, "StockAdvisorChatService", SlowService)
+    app = FastAPI()
+    app.include_router(stock_advisor.router)
+    app.include_router(advisor_control.router)
+    client = TestClient(app)
+    result = {}
+
+    def ask():
+        result["resp"] = client.post("/api/stocks/advisor/chat", json={
+            "messages": [{"role": "user", "content": "q"}], "request_id": "req-123"})
+
+    t = threading.Thread(target=ask)
+    t.start()
+    for _ in range(100):
+        if seen.get("started"):
+            break
+        time.sleep(0.05)
+    started = time.time()
+    assert client.post("/api/advisor/cancel/req-123").json()["cancelled"] is True
+    t.join(timeout=10)
+    assert seen.get("stopped") and result["resp"].status_code == 499
+    assert time.time() - started < 2
+    assert client.post("/api/advisor/cancel/req-123").json()["cancelled"] is False   # already finished

@@ -188,17 +188,14 @@ def test_formatter_compact_mode_drops_duplicated_detail():
 
 
 def test_stock_advisor_sends_page_context_to_llm():
-    from types import SimpleNamespace as NS
     from finance_tracker.services.advisor_chat_service import ChatTurn, StockAdvisorChatService
+    from finance_tracker.services.llm_client import LLMReply
     captured = {}
 
     class Client:
-        class chat:
-            class completions:
-                @staticmethod
-                def create(**kw):
-                    captured.update(kw)
-                    return NS(choices=[NS(message=NS(content="advice"))])
+        def complete(self, system, messages, max_tokens, temperature=None, cancel=None):
+            captured.update(system=system, messages=messages)
+            return LLMReply(text="advice", model="claude-test")
 
     class FakeAnalysis:
         def analyze(self, asset, owner, benchmark):
@@ -208,8 +205,9 @@ def test_stock_advisor_sends_page_context_to_llm():
     svc = StockAdvisorChatService(client=Client(), analysis_service=FakeAnalysis())
     svc._load_profile = lambda owner: None
     reply = svc.chat("Dhara", [ChatTurn("user", "What should I sell?")], "price")
-    system = captured["messages"][0]["content"]
-    assert reply.reply == "advice" and captured["benchmark"] == "price"
+    system = captured["system"]
+    assert reply.reply == "advice" and reply.model == "claude-test" and captured["benchmark"] == "price"
+    assert captured["messages"] == [{"role": "user", "content": "What should I sell?"}]
     assert "SEBI-registered" in system and "STOCK ANALYSIS PAGE" in system and "{" not in system.split("=== PORTFOLIO")[0]
 
 

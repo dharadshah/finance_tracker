@@ -6,12 +6,28 @@ export async function getAdvisorSnapshot(owner) {
   return res.data
 }
 
-export async function sendAdvisorChat(owner, messages, benchmark) {
-  const res = await client.post(ADVISOR_API.CHAT, { owner, messages, ...(benchmark ? { benchmark } : {}) })
+// opts: { signal, requestId } so the chat panel's Stop button can abort the request
+function chatBody(owner, messages, benchmark, opts) {
+  return {
+    owner,
+    messages,
+    ...(benchmark ? { benchmark } : {}),
+    ...(opts?.requestId ? { request_id: opts.requestId } : {}),
+  }
+}
+
+export async function sendAdvisorChat(owner, messages, benchmark, opts) {
+  const res = await client.post(ADVISOR_API.CHAT, chatBody(owner, messages, benchmark, opts), { signal: opts?.signal })
   return res.data
 }
 
-export async function sendStockAdvisorChat(owner, messages, benchmark) {
-  const res = await client.post(ADVISOR_API.STOCK_CHAT, { owner, messages, ...(benchmark ? { benchmark } : {}) })
+export async function sendStockAdvisorChat(owner, messages, benchmark, opts) {
+  const res = await client.post(ADVISOR_API.STOCK_CHAT, chatBody(owner, messages, benchmark, opts), { signal: opts?.signal })
+  return res.data
+}
+
+// Tells the backend to stop working on a chat request (closes the AI call)
+export async function cancelAdvisorChat(requestId) {
+  const res = await client.post(ADVISOR_API.CANCEL(requestId))
   return res.data
 }

@@ -1,6 +1,8 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
+from finance_tracker.constants.llm import DEFAULT_ANTHROPIC_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_PROVIDER
+
 
 class Settings(BaseSettings):
     """
@@ -17,7 +19,12 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/finance_tracker.db"
     app_env: str = "development"
     log_level: str = "INFO"
+    # AI provider for the advisor chats and the rebalancing report: anthropic | groq
+    llm_provider: str = DEFAULT_PROVIDER
+    anthropic_api_key: str = ""
+    anthropic_model: str = DEFAULT_ANTHROPIC_MODEL
     groq_api_key: str = ""
+    groq_model: str = DEFAULT_GROQ_MODEL
 
     @property
     def is_development(self) -> bool:

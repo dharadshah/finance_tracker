@@ -23,7 +23,8 @@ export default function StockReinvestmentPage() {
   const totalInvestment = useMemo(() => rows.reduce((s, r) => s + r.investment, 0), [rows])
   const totalDividends  = useMemo(() => rows.reduce((s, r) => s + r.dividends, 0), [rows])
   const totalInterest   = useMemo(() => rows.reduce((s, r) => s + r.interest, 0), [rows])
-  const totalRedemption = totalDividends + totalInterest
+  const totalStockRedemption = useMemo(() => rows.reduce((s, r) => s + (r.stock_redemption || 0), 0), [rows])
+  const totalRedemption = totalDividends + totalInterest + totalStockRedemption
   const totalNet        = totalRedemption - totalInvestment
 
   if (loading) return <div className="text-gray-500">Loading...</div>
@@ -32,7 +33,7 @@ export default function StockReinvestmentPage() {
     <div>
       <h1 className="text-2xl font-bold text-gray-900 mb-2">Stock Reinvestment Tracker</h1>
       <p className="text-sm text-gray-500 mb-6">
-        Tracks dividends and bank interest received against stock purchases by month.
+        Tracks dividends, bank interest and stock redemptions (Redemption &gt; Stock Refund) received against stock purchases by month.
         Positive net means money received but not yet reinvested in stocks.
       </p>
 
@@ -40,7 +41,7 @@ export default function StockReinvestmentPage() {
         <div className="mb-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>
       )}
 
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-5 gap-4 mb-6">
         <div className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="text-xs text-gray-500 mb-1">Total Invested in Stocks</div>
           <div className="text-2xl font-bold text-blue-600">{fmt(totalInvestment)}</div>
@@ -52,6 +53,10 @@ export default function StockReinvestmentPage() {
         <div className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="text-xs text-gray-500 mb-1">Bank Interest Received</div>
           <div className="text-2xl font-bold text-orange-600">{fmt(totalInterest)}</div>
+        </div>
+        <div className="bg-white rounded-xl border border-gray-200 p-4">
+          <div className="text-xs text-gray-500 mb-1">Stock Redemption Received</div>
+          <div className="text-2xl font-bold text-orange-600">{fmt(totalStockRedemption)}</div>
         </div>
         <div className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="text-xs text-gray-500 mb-1">Net Pending Reinvestment</div>
@@ -66,7 +71,7 @@ export default function StockReinvestmentPage() {
 
       {rows.length === 0 ? (
         <div className="text-gray-500">
-          No data yet. Import the Zerodha tradebook and categorize bank credits as Dividends or Interest.
+          No data yet. Import the Zerodha tradebook and categorize bank credits as Dividends, Interest or Stock Refund.
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -77,6 +82,7 @@ export default function StockReinvestmentPage() {
                 <th className="text-right px-4 py-3 text-gray-600 font-medium">Investment</th>
                 <th className="text-right px-4 py-3 text-gray-600 font-medium">Dividends</th>
                 <th className="text-right px-4 py-3 text-gray-600 font-medium">Bank Interest</th>
+                <th className="text-right px-4 py-3 text-gray-600 font-medium">Stock Redemption</th>
                 <th className="text-right px-4 py-3 text-gray-600 font-medium">Redemption</th>
                 <th className="text-right px-4 py-3 text-gray-600 font-medium">Net</th>
                 <th className="text-left px-4 py-3 text-gray-600 font-medium">Status</th>
@@ -94,6 +100,9 @@ export default function StockReinvestmentPage() {
                   </td>
                   <td className="px-4 py-3 text-right text-gray-600">
                     {r.interest > 0 ? fmt(r.interest) : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-right text-gray-600">
+                    {r.stock_redemption > 0 ? fmt(r.stock_redemption) : '—'}
                   </td>
                   <td className="px-4 py-3 text-right text-orange-600 font-medium">
                     {r.redemption > 0 ? fmt(r.redemption) : '—'}
@@ -126,6 +135,9 @@ export default function StockReinvestmentPage() {
                 </td>
                 <td className="px-4 py-3 text-right font-bold text-gray-700">
                   {totalInterest > 0 ? fmt(totalInterest) : '—'}
+                </td>
+                <td className="px-4 py-3 text-right font-bold text-gray-700">
+                  {totalStockRedemption > 0 ? fmt(totalStockRedemption) : '—'}
                 </td>
                 <td className="px-4 py-3 text-right font-bold text-orange-600">
                   {totalRedemption > 0 ? fmt(totalRedemption) : '—'}

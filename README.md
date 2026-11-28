@@ -32,7 +32,7 @@ Owners supported: Dhara, Yashvi, Jisha (switch with the owner selector in the ap
 | Backend    | Python 3.13, FastAPI, Uvicorn, SQLAlchemy 2.x, Pydantic 2 / pydantic-settings |
 | Database   | SQLite (`data/finance_tracker.db`, WAL mode) |
 | Frontend   | React 19, Vite 8, Tailwind CSS 4, axios, Plotly (analysis charts) |
-| AI         | Groq (`openai/gpt-oss-120b`) for advisor chats and rebalancing; optional local Ollama (`llama3.2`) for transaction categorisation |
+| AI         | Anthropic Claude (`claude-sonnet-5-5`, default) or Groq for advisor chats and rebalancing, chosen with `LLM_PROVIDER`; optional local Ollama (`llama3.2`) for transaction categorisation |
 | Market data| Yahoo Finance (stock prices, Nifty 50), mfapi.in and AMFI (mutual fund NAVs) |
 | Tooling    | Poetry, pytest, ruff, mypy |
 
@@ -56,7 +56,7 @@ poetry install
 
 # 4. Environment file
 copy .env.example .env
-#    then edit .env and set GROQ_API_KEY (free key from https://console.groq.com)
+#    then edit .env and set ANTHROPIC_API_KEY (from https://console.anthropic.com)
 
 # 5. Seed reference data (safe to re-run)
 poetry run python scripts/seed_categories.py
@@ -76,10 +76,23 @@ cd ..
 | `DATABASE_URL` | `sqlite:///./data/finance_tracker.db`     | Database location (relative to the project root) |
 | `APP_ENV`      | `development`                             | `development` echoes SQL to the console |
 | `LOG_LEVEL`    | `INFO`                                    | Logging level |
-| `GROQ_API_KEY` | `gsk_...`                                 | Needed for the advisor chats and the Rebalance page |
+| `LLM_PROVIDER` | `anthropic`                               | AI provider for the advisor chats and the Rebalance page: `anthropic` or `groq` |
+| `ANTHROPIC_API_KEY` | `sk-ant-api03-...`                   | Claude Console API key (needed when `LLM_PROVIDER=anthropic`) |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5`                    | Optional. `claude-haiku-5-5` is much cheaper |
+| `GROQ_API_KEY` | `gsk_...`                                 | Only needed when `LLM_PROVIDER=groq` |
+| `GROQ_MODEL`   | `openai/gpt-oss-120b`                     | Optional Groq model |
 
 The database and tables are created automatically on first start (`init_db()`), and
 new tables added by later versions are created the same way.
+
+### AI provider
+
+The advisor chats and the Rebalance report use Anthropic Claude by default
+(`LLM_PROVIDER=anthropic`). Create an API key at https://console.anthropic.com
+(billed per use; a typical advisor question is roughly 10K input tokens), put it in
+`ANTHROPIC_API_KEY`, and restart the backend. To use Groq instead, set
+`LLM_PROVIDER=groq` and `GROQ_API_KEY`. The provider layer is
+`finance_tracker/services/llm_client.py`.
 
 ### Optional: local categorisation model
 
@@ -173,10 +186,16 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Investment Tracker**: monthly investments (MF buys above Rs 10,000 plus alternative
   investments) against redemptions.
 - **Rebalance**: portfolio analyzer (allocation vs target, overlaps, sector concentration,
-  tax) plus a Groq report with fund actions, allocation plan and advisor note.
+  tax) plus an AI report with fund actions, allocation plan and advisor note.
 - **MF Analysis (advisor chat)**: holdings snapshot, allocation vs target, FIFO capital
   gains tax position for the financial year, tax position per fund, and a chat with an
-  AI investment adviser that sees all of it.
+  AI investment adviser that sees all of it. A Stop button cancels an answer in progress.
+- **Advisor tools** (Anthropic only): besides the summary in its prompt, the MF advisor
+  can look data up while it answers. `find_fund_holdings` finds a fund by part of its
+  name in every portfolio and folio, with units, invested amount, latest NAV (date and
+  source, same NAV as the MF Analysis page), current value and gain. Ask, for example,
+  "In which portfolio do I have Kotak Small Cap Fund, how many units, and what is it
+  worth?". New tools go in `finance_tracker/services/advisor_tools/`.
 
 ### Stocks
 
@@ -266,7 +285,7 @@ finance_tracker/                 project root (pyproject.toml, main.py)
         repositories/            data access helpers
         services/                business logic: imports, categorisation, NAV, XIRR,
                                  FIFO tax lots, market data, portfolio analytics,
-                                 advisor chats, rebalancing
+                                 advisor chats and their tools, rebalancing
         utils/                   dates, fund classification
         ui/                      legacy Streamlit UI (superseded by the React frontend)
         config.py                settings from .env
@@ -297,7 +316,7 @@ cd frontend; npm run lint
 
 Useful checks in Swagger:
 - `GET /api/mf/advisor/context` and `GET /api/stocks/advisor/context`: the exact text the
-  advisors see.
+  advisors see. Chat replies also list `tools_used`, the tools the advisor called.
 - `GET /api/analysis/market-data/status`: what market data is cached.
 - `POST /api/stocks/holdings/rebuild?account_id=<id>`: rebuild stock holdings and list
   warnings (for example sells without matching buys).
@@ -312,8 +331,11 @@ Useful checks in Swagger:
 - **New routes return 404**: an old Python process is still serving port 8000.
   `Stop-Process -Name python -Force`, then check `netstat -ano | findstr :8000` and
   `taskkill /PID <pid> /F` if needed.
-- **Advisor errors**: check `GROQ_API_KEY` in `.env`. A "request too large" or rate-limit
-  error means your Groq plan's tokens-per-minute limit is lower than the advisor context.
+- **Advisor errors**: check `LLM_PROVIDER` and the matching key in `.env`, then restart the
+  backend. "The 'anthropic' package is not installed" means run `poetry add anthropic`.
+  An Anthropic key must be a Console API key (`sk-ant-api03-...`); Claude.ai subscription
+  tokens are not accepted. On Groq's free tier the advisor context (about 9K tokens) can
+  exceed the 8K tokens-per-minute limit ("Request too large"); use Anthropic instead.
 - **Analysis pages show no prices**: click **Refresh market data**; check Data checks for
   funds that did not match an AMFI code (fix with `SCHEME_CODE_OVERRIDES` in
   `constants/portfolio_analysis.py`) and tickers Yahoo did not find (`TICKER_OVERRIDES`).

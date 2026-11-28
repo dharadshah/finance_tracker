@@ -7,13 +7,15 @@ POST /api/mf/advisor/chat      ask the AI advisor a question about the portfolio
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from finance_tracker.constants.advisor_chat import DEFAULT_OWNER, ChatRole
+from finance_tracker.api.cancellable import run_cancellable
+from finance_tracker.constants.advisor_chat import DEFAULT_OWNER, STOPPED_STATUS_CODE, ChatRole
 from finance_tracker.constants.portfolio_analysis import Benchmark
 from finance_tracker.constants.tax_rules import TaxClass
 from finance_tracker.services.advisor_chat_service import (
+    AdvisorCancelled,
     AdvisorChatService,
     AdvisorError,
     AdvisorUnavailableError,
@@ -38,12 +40,15 @@ class ChatRequest(BaseModel):
     owner:     str = DEFAULT_OWNER
     messages:  list[ChatMessageIn]
     benchmark: str = Field(Benchmark.TOTAL, pattern=f"^({'|'.join(Benchmark.ALL)})$")
+    # Lets the page stop this request: POST /api/advisor/cancel/{request_id}
+    request_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
 
 
 class ChatResponse(BaseModel):
     reply:        str
     model:        str
     generated_at: datetime
+    tools_used:   list[str] = []      # advisor tools the model called for this answer
 
 
 class AllocationRow(BaseModel):
@@ -181,12 +186,18 @@ def get_context(owner: str = DEFAULT_OWNER):
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
+async def chat(request: ChatRequest, http_request: Request):
     history = [ChatTurn(role=m.role, content=m.content) for m in request.messages]
     try:
-        result = AdvisorChatService().chat(request.owner, history, request.benchmark)
+        result = await run_cancellable(
+            http_request, request.request_id,
+            lambda token: AdvisorChatService().chat(request.owner, history, request.benchmark, cancel=token),
+        )
+    except AdvisorCancelled as exc:
+        raise HTTPException(status_code=STOPPED_STATUS_CODE, detail=str(exc))
     except AdvisorError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except AdvisorUnavailableError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-    return ChatResponse(reply=result.reply, model=result.model, generated_at=result.generated_at)
+    return ChatResponse(reply=result.reply, model=result.model, generated_at=result.generated_at,
+                        tools_used=result.tools_used)
