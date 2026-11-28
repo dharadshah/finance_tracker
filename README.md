@@ -1,96 +1,338 @@
 # Finance Tracker
 
-A locally hosted personal finance tracker covering bank accounts, credit cards,
-mutual funds, and stock portfolios. Built with Python, SQLAlchemy, and Gradio.
+A locally hosted personal finance tracker for an Indian household: bank accounts,
+credit cards, mutual funds (Kuvera and NJ India), Zerodha stocks and alternative
+investments, with portfolio analysis, capital gains tax estimates and AI advisor
+chats. Everything runs on your own machine; your data stays in a local SQLite file.
+
+Owners supported: Dhara, Yashvi, Jisha (switch with the owner selector in the app).
+
+---
+
+## Contents
+
+- [Tech stack](#tech-stack)
+- [Setup](#setup)
+- [Running the app](#running-the-app)
+- [First-time data load](#first-time-data-load)
+- [Monthly workflow](#monthly-workflow)
+- [Features](#features)
+- [API reference](#api-reference)
+- [Project structure](#project-structure)
+- [Development](#development)
+- [Troubleshooting (Windows)](#troubleshooting-windows)
+- [Conventions](#conventions)
+
+---
 
 ## Tech stack
 
-- Python 3.11+
-- SQLAlchemy 2.0 (ORM + migrations via Alembic)
-- Gradio 4.x (dashboard UI)
-- Pandas (data processing)
-- Plotly (charts)
-- pdfplumber (bank statement parsing)
-- SQLite (local database)
+| Layer      | Technology |
+|------------|------------|
+| Backend    | Python 3.13, FastAPI, Uvicorn, SQLAlchemy 2.x, Pydantic 2 / pydantic-settings |
+| Database   | SQLite (`data/finance_tracker.db`, WAL mode) |
+| Frontend   | React 19, Vite 8, Tailwind CSS 4, axios, Plotly (analysis charts) |
+| AI         | Groq (`openai/gpt-oss-120b`) for advisor chats and rebalancing; optional local Ollama (`llama3.2`) for transaction categorisation |
+| Market data| Yahoo Finance (stock prices, Nifty 50), mfapi.in and AMFI (mutual fund NAVs) |
+| Tooling    | Poetry, pytest, ruff, mypy |
+
+---
+
+## Setup
+
+Requirements: Windows with PowerShell, Python 3.13, Poetry, Node.js 22 LTS (Vite 8 needs
+Node 20.19+), Git. Optional: Ollama.
+
+```powershell
+# 1. Clone
+git clone <your-repo-url> C:\finance_tracker\finance_tracker
+cd C:\finance_tracker\finance_tracker
+
+# 2. Install Poetry (skip if installed)
+(Invoke-WebRequest -Uri https://install.python-poetry.org -UseBasicParsing).Content | python -
+
+# 3. Backend dependencies
+poetry install
+
+# 4. Environment file
+copy .env.example .env
+#    then edit .env and set GROQ_API_KEY (free key from https://console.groq.com)
+
+# 5. Seed reference data (safe to re-run)
+poetry run python scripts/seed_categories.py
+poetry run python scripts/seed_rules.py
+poetry run python scripts/seed_corporate_actions.py
+
+# 6. Frontend dependencies
+cd frontend
+npm install
+cd ..
+```
+
+### `.env` settings
+
+| Key            | Example                                   | Purpose |
+|----------------|-------------------------------------------|---------|
+| `DATABASE_URL` | `sqlite:///./data/finance_tracker.db`     | Database location (relative to the project root) |
+| `APP_ENV`      | `development`                             | `development` echoes SQL to the console |
+| `LOG_LEVEL`    | `INFO`                                    | Logging level |
+| `GROQ_API_KEY` | `gsk_...`                                 | Needed for the advisor chats and the Rebalance page |
+
+The database and tables are created automatically on first start (`init_db()`), and
+new tables added by later versions are created the same way.
+
+### Optional: local categorisation model
+
+The import pipeline falls back to a local LLM for transactions that no rule matches.
+Install Ollama from https://ollama.com, then run `ollama pull llama3.2`. Without it,
+those transactions are simply left uncategorised.
+
+---
+
+## Running the app
+
+Two terminals, both from the project root:
+
+```powershell
+# Terminal 1: backend on http://localhost:8000 (Swagger UI at /docs)
+poetry run python main.py
+
+# Terminal 2: frontend on http://localhost:5173
+cd frontend
+npm run dev
+```
+
+Open http://localhost:5173. The Vite dev server proxies `/api` to the backend on port 8000.
+
+Production build of the frontend: `npm run build` (output in `frontend/dist`).
+
+---
+
+## First-time data load
+
+1. **Accounts** page: create your accounts. Imports depend on these:
+   - one account per bank account / credit card (owner, institution, last 4 digits)
+   - a `Kuvera` account (institution `Kuvera`) for mutual funds
+   - an `NJ India Invest` account for NJ redemptions
+   - a demat account (type `demat`, institution `Zerodha`) for stocks
+2. **Import** page: upload bank and credit card statements (CSV, XLS/XLSX or PDF).
+   The parser is detected automatically and every transaction is categorised.
+3. **Mutual Funds** page:
+   - Import the Kuvera transactions CSV (use an "All time" export).
+   - Import the NJ India Invest XLS.
+   - Click **Refresh NAV**, then refresh fund metadata (`POST /api/mf/metadata/refresh`).
+4. **Stocks** page: pick the Zerodha account and import the Console tradebooks
+   (Reports > Tradebook, segment Equity, CSV). Select all yearly files at once; overlaps
+   are skipped.
+5. **Risk profile** (used by Rebalance and the advisors): `POST /api/profile` in
+   Swagger with age, risk tolerance and horizon (targets are derived if not given).
+6. **Stock Analysis** or **MF Portfolio Analysis** page: click **Refresh market data**
+   (first run takes a minute or two).
+
+---
+
+## Monthly workflow
+
+1. Download new bank / credit card statements and upload them on **Import**.
+2. Fix any wrong categories on **Bank Transactions** (corrections are learned as rules).
+3. Re-import the latest Kuvera export and NJ India XLS; click **Refresh NAV**.
+4. Import the latest Zerodha tradebook.
+5. Click **Refresh market data** on an analysis page.
+6. Record alternative-investment payouts (e.g. SpeedForce rentals).
+7. Review the Dashboard, analysis pages and capital gains; ask the advisors.
+
+All imports are duplicate-safe, so re-importing an overlapping file is harmless.
+
+---
+
+## Features
+
+### Bank and credit cards
+
+- **Statement parsers**: ICICI Bank, Axis Bank, Yes Bank, ICICI Credit Card (CSV and PDF),
+  Axis Credit Card (CSV and PDF).
+- **Three-layer categorisation**: regex rules per bank, then learned rules from your
+  corrections, then the optional local Ollama model. Every decision is logged.
+- **Bank Transactions**: filter by account, owner, date, category; correct one or many
+  categories at once; bulk delete.
+- **Categories**: two-level hierarchy (for example Redemption > Stock Refund) with
+  types expense, income, transfer and investment.
+- **Rules**: view, add and delete learned rules; see the correction log.
+- **Dividends**: dividend credits from bank statements.
+
+### Mutual funds
+
+- **Kuvera CSV import**: duplicate-safe even for genuinely repeated transactions
+  (same folio, date, type and units); holdings are rebuilt from all transactions.
+- **NJ India Invest XLS import**: redemptions mapped to the right Kuvera scheme
+  (`NJ_FOLIO_SCHEME_MAP` in `services/mf_import_service.py`).
+- **Mutual Funds page**: holdings with invested, current value, P&L and XIRR; sortable
+  columns; category; allocation pies; transaction history with date filter.
+- **NAV refresh** from AMFI, with manual name overrides in `NAVFetcher.MANUAL_OVERRIDES`.
+- **Fund metadata**: AMFI code, fund house, category and asset class from mfapi.in.
+- **Investment Tracker**: monthly investments (MF buys above Rs 10,000 plus alternative
+  investments) against redemptions.
+- **Rebalance**: portfolio analyzer (allocation vs target, overlaps, sector concentration,
+  tax) plus a Groq report with fund actions, allocation plan and advisor note.
+- **MF Analysis (advisor chat)**: holdings snapshot, allocation vs target, FIFO capital
+  gains tax position for the financial year, tax position per fund, and a chat with an
+  AI investment adviser that sees all of it.
+
+### Stocks
+
+- **Zerodha tradebook import**: several CSVs at once, duplicate-safe on
+  (account, exchange, trade date, trade ID), float-noise tolerant, non-equity segments
+  skipped, conflicting trades flagged, report per file.
+- **Holdings across NSE and BSE**: one holding per ISIN, whichever exchange each trade used.
+- **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash)
+  and demergers (cost split as published). Seeded for Tata Steel, Bajaj Finance,
+  Adani Power, RITES, VST Industries, ITC Hotels, Tata Motors (TMPV / TMCV), HDFC Bank
+  and Tata Motors DVR. Add new ones with `POST /api/stocks/corporate-actions`; holdings
+  rebuild automatically.
+- **Stocks page**: holdings, P&L, XIRR per stock, transactions, live price refresh.
+- **Stock Reinvestment**: monthly stock purchases against money to reinvest
+  (bank credits categorised Dividends, Interest and Redemption > Stock Refund).
+
+### Portfolio analysis pages (Stock Analysis, MF Portfolio Analysis)
+
+Ported from `Dhara_portfolio.py`, using the tracker's own data:
+
+- Summary: value, invested, realised gains, XIRR, and the Nifty 50 for the same cash flows.
+- Biggest movers for any period (1 day to 1 year, YTD, FY to date), by % or Rs impact,
+  with an optional comparison period and a bubble chart of all positions.
+- Allocation by holding, category / type and fund house.
+- Holding period vs annualised return, with the Nifty 50 on the same dates.
+- Mutual funds only: which fund categories trail the Nifty 50.
+- Price / NAV history against your FIFO average cost and open purchases.
+- Capital gains by financial year with a tax estimate, unrealised short vs long term,
+  and lots turning long term soon.
+- Observations, data checks (stale prices, unmatched funds, unrecorded splits) and
+  a full holdings table.
+- **Ask the advisor** side panel on each page: a stock advisor and a mutual fund advisor
+  that see everything on the page plus your risk profile.
+
+Market data is cached in the database (`market_series`, `market_price_history`).
+Funds are matched to AMFI codes only when the NAV agrees with a NAV you transacted at.
+
+### Alternative investments
+
+- **SpeedForce EV**: investment terms, expected monthly rentals, payments received and
+  shortfall. Record payouts with `POST /api/alt-investments/{id}/payments`.
+
+### Tax rules used
+
+Listed equity shares and equity funds, sales from 23 July 2024: STCG 20%, LTCG 12.5% above
+Rs 1.25 lakh a financial year (shared by stocks and equity funds); earlier years use
+15% / 10% above Rs 1 lakh. Debt funds bought from April 2023 are taxed at slab rate;
+gold and international funds are long term after 24 months. Estimates exclude cess,
+surcharge and 2018 grandfathering. They are for planning only: check with a chartered
+accountant before acting.
+
+---
+
+## API reference
+
+Interactive docs: http://localhost:8000/docs. Main route groups:
+
+| Prefix                     | Purpose |
+|----------------------------|---------|
+| `/api/accounts`            | Accounts, institutions, owners |
+| `/api/import`              | Bank / credit card statement upload, available parsers |
+| `/api/transactions`        | Bank transactions, bulk correct / delete, dividends |
+| `/api/categories`, `/api/rules` | Categories, learned rules, correction log |
+| `/api/mf`                  | MF import (Kuvera, NJ India), holdings, transactions, NAV, metadata, investment summary, rebalance |
+| `/api/mf/advisor`          | MF Analysis snapshot, advisor context, chat |
+| `/api/stocks`              | Tradebook import, holdings, transactions, prices, corporate actions, holdings rebuild |
+| `/api/stocks/advisor`      | Stock advisor context and chat |
+| `/api/stock-reinvestment`  | Monthly reinvestment summary |
+| `/api/analysis`            | Market data refresh / status, Stock and MF analysis, price history |
+| `/api/alt-investments`     | Alternative investments and payments |
+| `/api/profile`             | Risk profile per owner |
+
+---
 
 ## Project structure
 
 ```
-finance_tracker/
-    models/         ORM models — one file per domain
-    parsers/        Statement parsers — one class per bank/source
-    repositories/   Data access layer — queries and writes
-    services/       Business logic — calculations, XIRR, net worth
-    ui/             Gradio dashboard — one file per tab
-    utils/          Shared helpers
-config.py           Settings loaded from .env
-database.py         Engine, session factory, init_db()
-
-scripts/
-    seed_categories.py    Populate default expense categories
-
-tests/
-    test_models/
-    test_parsers/
-    test_services/
-
-main.py             Entry point
+finance_tracker/                 project root (pyproject.toml, main.py)
+    main.py                      starts Uvicorn on port 8000
+    finance_tracker/
+        api/
+            main.py              FastAPI app, CORS, router registration
+            routers/             one router per domain (see API reference)
+        constants/               prompts, tax rules, thresholds, messages
+        models/                  SQLAlchemy models (one file per domain)
+        parsers/                 statement and tradebook parsers, registry
+        repositories/            data access helpers
+        services/                business logic: imports, categorisation, NAV, XIRR,
+                                 FIFO tax lots, market data, portfolio analytics,
+                                 advisor chats, rebalancing
+        utils/                   dates, fund classification
+        ui/                      legacy Streamlit UI (superseded by the React frontend)
+        config.py                settings from .env
+        database.py              engine, sessions, init_db()
+    frontend/
+        src/pages/               one folder per area (accounts, import, transactions,
+                                 mutualfunds, stocks, analysis, alternative, ...)
+        src/components/          layout, advisor chat panel, analysis charts
+        src/api/, src/constants/ API clients and UI constants
+    scripts/                     seed_categories, seed_rules, seed_corporate_actions
+    tests/                       test_models, test_parsers, test_services
+    data/                        SQLite database (git-ignored)
+    fix_mf_unique.py,            one-time migrations for databases created before
+    fix_stock_unique.py          those fixes; safe to re-run (they do nothing if done)
 ```
 
-## Setup
-
-```powershell
-# 1. Clone the repo
-git clone <your-repo-url>
-cd finance_tracker
-
-# 2. Install Poetry if not already installed
-(Invoke-WebRequest -Uri https://install.python-poetry.org -UseBasicParsing).Content | python -
-
-# 3. Install dependencies
-poetry install
-
-# 4. Copy and configure environment
-copy .env.example .env
-
-# 5. Seed the categories table
-poetry run python scripts/seed_categories.py
-
-# 6. Run the app
-poetry run python main.py
-```
-
-Open http://127.0.0.1:7860 in your browser.
+---
 
 ## Development
 
 ```powershell
-# Run tests
-poetry run pytest
-
-# Lint
+poetry run pytest                          # all tests with coverage
+poetry run pytest tests/test_services -v --no-cov
 poetry run ruff check .
-
-# Type check
 poetry run mypy finance_tracker
+cd frontend; npm run lint
 ```
 
-## Versioning
+Useful checks in Swagger:
+- `GET /api/mf/advisor/context` and `GET /api/stocks/advisor/context`: the exact text the
+  advisors see.
+- `GET /api/analysis/market-data/status`: what market data is cached.
+- `POST /api/stocks/holdings/rebuild?account_id=<id>`: rebuild stock holdings and list
+  warnings (for example sells without matching buys).
 
-| Version | Phase     | Description                        |
-|---------|-----------|------------------------------------|
-| 0.1.0   | Phase 1   | Database schema and project setup  |
-| 0.2.0   | Phase 2   | Bank statement parser              |
-| 0.3.0   | Phase 3   | CC, MF, and stock importers        |
-| 0.4.0   | Phase 4   | Gradio dashboard                   |
-| 0.5.0   | Phase 5   | Monthly workflow and polish        |
+---
 
-## Git commit conventions
+## Troubleshooting (Windows)
+
+- **Always use `poetry run python`**: plain `python` is a different interpreter.
+- **PowerShell**: use single-line commands; multi-line `python -c`, here-strings and `&&`
+  fail. For anything longer, create a `.py` file and run it with `poetry run python`.
+- **New routes return 404**: an old Python process is still serving port 8000.
+  `Stop-Process -Name python -Force`, then check `netstat -ano | findstr :8000` and
+  `taskkill /PID <pid> /F` if needed.
+- **Advisor errors**: check `GROQ_API_KEY` in `.env`. A "request too large" or rate-limit
+  error means your Groq plan's tokens-per-minute limit is lower than the advisor context.
+- **Analysis pages show no prices**: click **Refresh market data**; check Data checks for
+  funds that did not match an AMFI code (fix with `SCHEME_CODE_OVERRIDES` in
+  `constants/portfolio_analysis.py`) and tickers Yahoo did not find (`TICKER_OVERRIDES`).
+- **Stock quantities look wrong**: a split, bonus or merger is probably missing; see the
+  Yahoo split notes under Data checks and add it with `POST /api/stocks/corporate-actions`.
+- **Back up before big changes**: copy `data\finance_tracker.db` (stop the backend first).
+
+---
+
+## Conventions
+
+- OOP / SOLID; literals live in `finance_tracker/constants/`.
+- No emojis or icons in code, comments or UI.
+- One commit per feature:
 
 ```
 feat: add HDFC bank statement parser
 fix: handle missing date in ICICI CSV
 refactor: extract base parser interface
-chore: bump sqlalchemy to 2.0.30
+chore: bump sqlalchemy
 docs: update setup instructions
 ```
