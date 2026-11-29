@@ -1,20 +1,22 @@
 import { useEffect, useState, useMemo } from 'react'
 import axios from 'axios'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 
 export default function DividendsPage() {
   const { owner } = useOwner()
   const [dividends, setDividends] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loadedFor, setLoadedFor] = useState(null)   // owner whose dividends are shown
   const [error, setError] = useState(null)
+  const loading = loadedFor !== owner
   const [view, setView] = useState('monthly') // monthly | all
 
   useEffect(() => {
-    setLoading(true)
+    let live = true
     axios.get('/api/transactions/dividends', { params: { owner } })
-      .then((r) => setDividends(r.data))
-      .catch(() => setError('Failed to load dividends'))
-      .finally(() => setLoading(false))
+      .then((r) => { if (live) { setDividends(r.data); setError(null) } })
+      .catch(() => live && setError('Failed to load dividends'))
+      .finally(() => live && setLoadedFor(owner))
+    return () => { live = false }
   }, [owner])
 
   // Group by month

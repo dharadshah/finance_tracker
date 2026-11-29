@@ -1,6 +1,5 @@
-import { createContext, useContext, useState } from 'react'
-
-const OwnerContext = createContext()
+import { useState } from 'react'
+import { OwnerContext } from './owner'
 
 export function OwnerProvider({ children }) {
   const [owner, setOwner] = useState('Dhara')
@@ -9,8 +8,4 @@ export function OwnerProvider({ children }) {
       {children}
     </OwnerContext.Provider>
   )
-}
-
-export function useOwner() {
-  return useContext(OwnerContext)
 }

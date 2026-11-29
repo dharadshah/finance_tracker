@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 import axios from 'axios'
 
 const fmt = (n) =>

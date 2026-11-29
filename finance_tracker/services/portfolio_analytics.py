@@ -52,8 +52,8 @@ from finance_tracker.constants.portfolio_analysis import (
 from finance_tracker.database import get_session
 from finance_tracker.models.account import Account
 from finance_tracker.models.corporate_action import StockCorporateAction
-from finance_tracker.models.fund_metadata import FundMetadata
 from finance_tracker.models.investment import MFTransaction, StockPriceHistory, StockTransaction
+from finance_tracker.services.fund_categories import FundCategoryResolver
 from finance_tracker.services.fifo_engine import ActionKind, FifoAction, OpenLot, Sale, Trade, run_fifo
 from finance_tracker.services.market_data_service import MarketDataRepository, fund_key, stock_key
 from finance_tracker.services.mf_import_service import MFImportService
@@ -70,7 +70,6 @@ from finance_tracker.services.return_math import (
 )
 from finance_tracker.services.stock_import_service import stock_key as holding_key
 from finance_tracker.utils.dates import add_months, financial_year_label, financial_year_start
-from finance_tracker.utils.fund_classification import classify_fund
 
 
 class AssetType:
@@ -274,7 +273,7 @@ class FundInputLoader:
         keys = {s: fund_key(s) for s in schemes}
         info = repo.series_info(list(keys.values()))
         cached = repo.load_history(list(keys.values()), since=date.today() - timedelta(days=STALE_PRICE_DAYS * 4))
-        meta = {m.kuvera_scheme_name: m for m in session.execute(select(FundMetadata)).scalars()}
+        categories = FundCategoryResolver(session)
 
         prices, category, house, matches = {}, {}, {}, []
         for s in schemes:
@@ -284,9 +283,7 @@ class FundInputLoader:
                 prices[s] = PriceInfo(pts[-1][1], "AMFI", pts[-1][0])
             elif s in last_nav:
                 prices[s] = PriceInfo(last_nav[s], "Kuvera NAV (stale)", None)
-            raw_cat = (series.category if series and series.category else None) or \
-                      (meta[s].scheme_category if s in meta else None)
-            category[s] = classify_fund(raw_cat, s)
+            category[s] = categories.resolve(s).sub_category
             house[s] = fund_house(s)
             if series:
                 matches.append({"scheme": s, "amfi_code": series.source_id, "amfi_name": series.source_name,

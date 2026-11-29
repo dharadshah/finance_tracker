@@ -3,7 +3,7 @@ import { getTransactions, bulkDelete, bulkCorrectCategory, correctCategory, dele
 import { getAccounts } from '../../api/accounts'
 import { getCategories } from '../../api/categories'
 import PieCharts from './PieCharts'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 
 
 
@@ -11,11 +11,21 @@ const today = new Date().toISOString().split('T')[0]
 const firstOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
   .toISOString().split('T')[0]
 
+// API params for an applied filter set
+function transactionParams(q) {
+  const params = { owner: q.owner }
+  if (q.accountId) params.account_id = q.accountId
+  if (q.fromDate) params.from_date = q.fromDate
+  if (q.toDate) params.to_date = q.toDate
+  if (q.drCr) params.dr_cr = q.drCr
+  if (q.search) params.search = q.search
+  return params
+}
+
 export default function TransactionsPage() {
   const [transactions, setTransactions] = useState([])
   const [accounts, setAccounts] = useState([])
   const [categories, setCategories] = useState([])
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const { owner, setOwner } = useOwner()
   const owners = ['Dhara', 'Yashvi', 'Jisha']
@@ -40,38 +50,44 @@ export default function TransactionsPage() {
   const [sortDir, setSortDir] = useState('desc')
   const [showDeleteAll, setShowDeleteAll] = useState(false)
 
+  // The filters last applied; the table shows the result of this query
+  const [query, setQuery] = useState(() => ({
+    owner, accountId: '', fromDate: firstOfMonth, toDate: today, drCr: '', search: '', run: 0,
+  }))
+  const [loadedQuery, setLoadedQuery] = useState(null)
+  const loading = loadedQuery !== query
+
+  // Owner changed: reset the account filter and reload (state adjusted during render)
+  if (query.owner !== owner) {
+    setQuery((q) => ({ ...q, owner, accountId: '', run: q.run + 1 }))
+    setAccountId('')
+    setSelected(new Set())
+  }
+
   useEffect(() => {
-    setAccountId('')  // reset account selection when owner changes
-    getAccounts().then((r) => {
-      const filtered = r.data.filter(a => a.owner === owner)
-      setAccounts(filtered)
-    })
+    let live = true
+    getAccounts().then((r) => live && setAccounts(r.data.filter(a => a.owner === owner)))
     getCategories().then((r) => {
+      if (!live) return
       setCategories(r.data)
       if (r.data.length > 0) setNewCategory(r.data[0].name)
     })
-    fetchTransactions()
+    return () => { live = false }
   }, [owner])
 
-  async function fetchTransactions() {
-    setLoading(true)
-    setError(null)
+  useEffect(() => {
+    let live = true
+    getTransactions(transactionParams(query))
+      .then((res) => { if (live) { setTransactions(res.data); setError(null) } })
+      .catch(() => live && setError('Failed to load transactions'))
+      .finally(() => live && setLoadedQuery(query))
+    return () => { live = false }
+  }, [query])
+
+  // Apply the current filters (also used to reload after a change)
+  function fetchTransactions() {
     setSelected(new Set())
-    try {
-      const params = {}
-      if (accountId) params.account_id = accountId
-      if (fromDate) params.from_date = fromDate
-      if (toDate) params.to_date = toDate
-      if (drCr) params.dr_cr = drCr
-      if (search) params.search = search
-      params.owner = owner  // add this
-      const res = await getTransactions(params)
-      setTransactions(res.data)
-    } catch (e) {
-      setError('Failed to load transactions')
-    } finally {
-      setLoading(false)
-    }
+    setQuery((q) => ({ owner, accountId, fromDate, toDate, drCr, search, run: q.run + 1 }))
   }
 
   function toggleSelect(id) {
@@ -97,7 +113,7 @@ export default function TransactionsPage() {
       await bulkDelete([...selected])
       setActionSuccess(`Deleted ${selected.size} transaction(s)`)
       fetchTransactions()
-    } catch (e) {
+    } catch {
       setActionError('Delete failed')
     }
   }
@@ -109,7 +125,7 @@ export default function TransactionsPage() {
       await bulkCorrectCategory([...selected], newCategory)
       setActionSuccess(`Updated ${selected.size} transaction(s) to "${newCategory}"`)
       fetchTransactions()
-    } catch (e) {
+    } catch {
       setActionError('Category update failed')
     }
   }
@@ -282,12 +298,8 @@ export default function TransactionsPage() {
                 <button
                 onClick={async () => {
                     try {
-                    const params = {}
-                    if (accountId) params.account_id = accountId
-                    if (fromDate) params.from_date = fromDate
-                    if (toDate) params.to_date = toDate
-                    if (drCr) params.dr_cr = drCr
-                    if (search) params.search = search
+                    const params = transactionParams({ owner, accountId, fromDate, toDate, drCr, search })
+                    delete params.owner          // delete-by-filter takes the filters only, as before
                     const res = await deleteFiltered(params)
                     setShowDeleteAll(false)
                     setActionSuccess(res.data.message)
@@ -408,7 +420,7 @@ export default function TransactionsPage() {
                             const selectedCat = e.target.value
                             try {
                                 await correctCategory(t.id, selectedCat)
-                                await fetchTransactions()
+                                fetchTransactions()
                                 setActionSuccess(`Updated to "${selectedCat}"`)
                             } catch (err) {
                                 console.error('Error:', err)

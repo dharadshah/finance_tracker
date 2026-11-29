@@ -10,7 +10,7 @@ export async function getAdvisorSnapshot(owner) {
 function chatBody(owner, messages, benchmark, opts) {
   return {
     owner,
-    messages,
+    messages: messages.map(({ role, content }) => ({ role, content })),
     ...(benchmark ? { benchmark } : {}),
     ...(opts?.requestId ? { request_id: opts.requestId } : {}),
   }

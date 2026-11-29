@@ -36,7 +36,7 @@ export default function AccountsPage() {
     try {
       const res = await getAccounts()
       setAccounts(res.data)
-    } catch (e) {
+    } catch {
       setError('Failed to load accounts')
     } finally {
       setLoading(false)
@@ -72,7 +72,7 @@ export default function AccountsPage() {
       }
       setShowForm(false)
       fetchAccounts()
-    } catch (e) {
+    } catch {
       setError('Failed to save account')
     }
   }
@@ -82,7 +82,7 @@ export default function AccountsPage() {
     try {
       await deleteAccount(id)
       fetchAccounts()
-    } catch (e) {
+    } catch {
       setError('Failed to delete account')
     }
   }

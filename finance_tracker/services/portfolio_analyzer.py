@@ -14,16 +14,18 @@ Usage:
 import logging
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from finance_tracker.database import get_session
-from finance_tracker.models.investment import MFHolding, MFNavHistory, MFTransaction
+from finance_tracker.models.investment import MFHolding, MFTransaction
 from finance_tracker.models.fund_metadata import FundMetadata
 from finance_tracker.models.user_profile import UserProfile
 from finance_tracker.models.account import Account
+from finance_tracker.services.fund_categories import FundCategoryResolver
+from finance_tracker.services.fund_navs import FundNavResolver
+from finance_tracker.services.portfolio_analytics import fund_house
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,7 @@ class HoldingWithMeta:
     fund_house:     str
     scheme_code:    str
     weight_pct:     float   # % of total portfolio
+    portfolio:      str = ""   # account name and platform, e.g. "Kuvera Portfolio (Kuvera)"
 
 
 @dataclass
@@ -459,34 +462,21 @@ class PortfolioAnalyzer:
             select(MFHolding).where(MFHolding.account_id == account.id)
         ).scalars().all()
 
-        # Latest NAVs
-        from sqlalchemy import func
-        subq = (
-            select(
-                MFNavHistory.scheme_code,
-                func.max(MFNavHistory.nav_date).label("latest_date"),
-            )
-            .group_by(MFNavHistory.scheme_code)
-            .subquery()
-        )
-        nav_rows = session.execute(
-            select(MFNavHistory).join(
-                subq,
-                (MFNavHistory.scheme_code == subq.c.scheme_code) &
-                (MFNavHistory.nav_date    == subq.c.latest_date),
-            )
-        ).scalars().all()
-        nav_map = {r.scheme_name.lower().strip(): float(r.nav) for r in nav_rows}
+        # Current NAVs: same sources as the MF Analysis page and the advisor tools
+        navs = FundNavResolver(session).resolve({h.scheme_name for h in holdings})
 
-        # Fund metadata
+        # Fund metadata (fund house, AMFI code) and the shared category lookup
         meta_rows = session.execute(select(FundMetadata)).scalars().all()
         meta_map  = {m.kuvera_scheme_name.lower().strip(): m for m in meta_rows}
+        categories = FundCategoryResolver(session)
 
         result = []
         for h in holdings:
             name_key    = h.scheme_name.lower().strip()
-            current_nav = nav_map.get(name_key, float(h.avg_nav))
+            quote       = navs.get(h.scheme_name)
+            current_nav = quote.nav if quote else float(h.avg_nav)
             meta        = meta_map.get(name_key)
+            category    = categories.resolve(h.scheme_name)
 
             invested      = float(h.invested_amount or 0)
             current_value = float(h.units) * current_nav
@@ -503,11 +493,12 @@ class PortfolioAnalyzer:
                 current_value=current_value,
                 pnl=pnl,
                 pnl_pct=pnl_pct,
-                asset_class=meta.asset_class   if meta else "Other",
-                sub_category=meta.sub_category if meta else "Other",
-                fund_house=meta.fund_house      if meta else "",
+                asset_class=category.asset_class,
+                sub_category=category.sub_category,
+                fund_house=meta.fund_house      if meta else fund_house(h.scheme_name),
                 scheme_code=meta.scheme_code    if meta else "",
                 weight_pct=0.0,
+                portfolio=f"{account.name} ({account.institution})",
             ))
 
         return result

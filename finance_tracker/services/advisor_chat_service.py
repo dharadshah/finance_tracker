@@ -140,7 +140,7 @@ class BaseAdvisorChat:
         while turns and turns[0].role != ChatRole.USER:     # providers expect a user turn first
             turns = turns[1:]
         messages = [{"role": t.role, "content": t.content.strip()} for t in turns]
-        reply = self._call_llm(system, messages, cancel)
+        reply = self._call_llm(system, messages, cancel, self._tools.for_message(history[-1].content))
         return AdvisorReply(reply=reply.text, model=reply.model, generated_at=datetime.now(),
                             tools_used=list(reply.tools_used))
 
@@ -178,11 +178,12 @@ class BaseAdvisorChat:
         return self._client
 
     def _call_llm(self, system: str, messages: list[dict],
-                  cancel: CancelToken | None = None) -> LLMReply:
+                  cancel: CancelToken | None = None, tools: ToolRegistry | None = None) -> LLMReply:
+        """tools: the tools offered for this question (see ToolRegistry.for_message)."""
         client = self._get_client()
         try:
-            if self._tools:
-                reply = client.complete_with_tools(system, messages, self._tools,
+            if tools:
+                reply = client.complete_with_tools(system, messages, tools,
                                                    max_tokens=ADVISOR_MAX_TOKENS,
                                                    temperature=ADVISOR_TEMPERATURE, cancel=cancel)
             else:

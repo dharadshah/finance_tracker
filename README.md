@@ -195,7 +195,17 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   name in every portfolio and folio, with units, invested amount, latest NAV (date and
   source, same NAV as the MF Analysis page), current value and gain. Ask, for example,
   "In which portfolio do I have Kotak Small Cap Fund, how many units, and what is it
-  worth?". New tools go in `finance_tracker/services/advisor_tools/`.
+  worth?". It names the portfolio and platform (Kuvera, NJ India) and the fund category.
+  Two tools change data and are offered to the AI only when your message asks for that
+  change (checked in code, not left to the AI): `set_fund_category` ("set Kotak Small Cap
+  to Small Cap"; "Automatic" removes your choice) and `refresh_fund_navs` ("refresh the
+  NAVs", funds only, about a minute). Each answer lists the tools it used.
+  New tools go in `finance_tracker/services/advisor_tools/`.
+- **One category and NAV for each fund everywhere**: the MF Analysis page, the advisor
+  summary and the tools use the same lookups. Category: your choice, then the AMFI
+  category, then fund metadata, then a guess from the name
+  (`services/fund_categories.py`). NAV: cached AMFI NAV, then Kuvera's last NAV, then
+  stored NAV history (`services/fund_navs.py`).
 
 ### Stocks
 

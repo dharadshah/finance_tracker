@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 
 export default function StocksPage() {
   const { owner } = useOwner()
@@ -9,7 +9,8 @@ export default function StocksPage() {
   const [transactions, setTransactions] = useState([])
   const [accounts, setAccounts] = useState([])
   const [selectedAccountId, setSelectedAccountId] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [reloads, setReloads] = useState(0)
+  const [loadedKey, setLoadedKey] = useState(null)
   const [importing, setImporting] = useState(false)
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState(null)
@@ -20,16 +21,42 @@ export default function StocksPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [priceSummary, setPriceSummary] = useState(null)
 
+  const holdingsKey = `${owner}:${reloads}`
+  const loading = loadedKey !== holdingsKey
+
   useEffect(() => {
-    fetchHoldings()
+    let live = true
     getAccounts().then((r) => {
+      if (!live) return
       const stockAccounts = r.data.filter(a =>
         a.account_type === 'demat' && a.owner === owner
       )
       setAccounts(stockAccounts)
       if (stockAccounts.length > 0) setSelectedAccountId(stockAccounts[0].id)
     })
+    return () => { live = false }
   }, [owner])
+
+  useEffect(() => {
+    let live = true
+    axios.get('/api/stocks/holdings', { params: { owner } })
+      .then((res) => {
+        if (!live) return
+        setHoldings(res.data)
+        // Init prices from current values
+        const priceMap = {}
+        res.data.forEach(h => {
+          if (h.current_price) priceMap[h.symbol] = h.current_price
+        })
+        setPrices(priceMap)
+      })
+      .catch(() => live && setError('Failed to load holdings'))
+      .finally(() => live && setLoadedKey(holdingsKey))
+    return () => { live = false }
+  }, [owner, holdingsKey])
+
+  // Reload holdings (after an import or a price refresh)
+  const fetchHoldings = () => setReloads((n) => n + 1)
 
   async function handleRefreshPrices() {
     setRefreshing(true)
@@ -44,24 +71,6 @@ export default function StocksPage() {
         setRefreshing(false)
     }
     }
-
-  async function fetchHoldings() {
-    setLoading(true)
-    try {
-      const res = await axios.get('/api/stocks/holdings', { params: { owner } })
-      setHoldings(res.data)
-      // Init prices from current values
-      const priceMap = {}
-      res.data.forEach(h => {
-        if (h.current_price) priceMap[h.symbol] = h.current_price
-      })
-      setPrices(priceMap)
-    } catch {
-      setError('Failed to load holdings')
-    } finally {
-      setLoading(false)
-    }
-  }
 
   async function fetchTransactions() {
     try {

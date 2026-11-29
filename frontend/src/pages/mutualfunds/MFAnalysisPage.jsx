@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useOwner } from '../../context/OwnerContext'
+import { useEffect, useState } from 'react'
+import { useOwner } from '../../context/owner'
 import { cancelAdvisorChat, getAdvisorSnapshot, sendAdvisorChat } from '../../api/advisor'
-import { ADVISOR_LABELS as L, SUGGESTED_QUESTIONS } from '../../constants/advisor'
+import { ADVISOR_LABELS as L } from '../../constants/advisor'
 import AdvisorChatPanel from '../../components/advisor/AdvisorChatPanel'
 
 const fmt = (n) =>
@@ -155,23 +155,23 @@ function PositionsTable({ positions }) {
 
 export default function MFAnalysisPage() {
   const { owner } = useOwner()
-  const [snap, setSnap]       = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState(null)
+  const [snap, setSnap]           = useState(null)
+  const [error, setError]         = useState(null)
+  const [reloads, setReloads]     = useState(0)
+  const [loadedKey, setLoadedKey] = useState(null)
+  const requestKey = `${owner}:${reloads}`
+  const loading = loadedKey !== requestKey
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      setSnap(await getAdvisorSnapshot(owner))
-    } catch (e) {
-      setError(e.response?.data?.detail || L.LOAD_FAILED)
-    } finally {
-      setLoading(false)
-    }
-  }, [owner])
+  useEffect(() => {
+    let live = true
+    getAdvisorSnapshot(owner)
+      .then((d) => { if (live) { setSnap(d); setError(null) } })
+      .catch((e) => live && setError(e.response?.data?.detail || L.LOAD_FAILED))
+      .finally(() => live && setLoadedKey(requestKey))
+    return () => { live = false }
+  }, [owner, requestKey])
 
-  useEffect(() => { load() }, [load])
+  const load = () => setReloads((n) => n + 1)
 
   return (
     <div>
@@ -246,7 +246,6 @@ export default function MFAnalysisPage() {
             owner={owner}
             onSend={(o, messages, opts) => sendAdvisorChat(o, messages, undefined, opts)}
             onCancel={cancelAdvisorChat}
-            suggestions={SUGGESTED_QUESTIONS}
           />
         </div>
       </div>

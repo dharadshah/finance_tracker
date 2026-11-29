@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
 
@@ -62,10 +62,12 @@ function AllocationPie({ slices }) {
   const cx = 100
   const cy = 100
   const r = 90
-  let start = -Math.PI / 2
+  const sweeps = slices.map((s) => (s.value / total) * 2 * Math.PI)
+  const starts = sweeps.map((_, i) => -Math.PI / 2 + sweeps.slice(0, i).reduce((a, b) => a + b, 0))
 
-  const shapes = slices.map((s) => {
-    const sweep = (s.value / total) * 2 * Math.PI
+  const shapes = slices.map((s, i) => {
+    const sweep = sweeps[i]
+    const start = starts[i]
     if (slices.length === 1 || sweep >= 2 * Math.PI - 1e-6) {
       return (
         <circle key={s.label} cx={cx} cy={cy} r={r} fill={s.color}>
@@ -80,7 +82,6 @@ function AllocationPie({ slices }) {
     const y2 = cy + r * Math.sin(end)
     const large = sweep > Math.PI ? 1 : 0
     const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`
-    start = end
     return (
       <path key={s.label} d={d} fill={s.color} stroke="white" strokeWidth="1.5">
         <title>{`${s.label}: ${((s.value / total) * 100).toFixed(1)}%`}</title>
@@ -99,7 +100,8 @@ export default function MutualFundsPage() {
   const { owner } = useOwner()
 
   const [holdings, setHoldings] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [holdingsReloads, setHoldingsReloads] = useState(0)
+  const [holdingsLoadedKey, setHoldingsLoadedKey] = useState(null)
   const [importing, setImporting] = useState(false)
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState(null)
@@ -110,7 +112,7 @@ export default function MutualFundsPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [navSummary, setNavSummary] = useState(null)
   const [accounts, setAccounts] = useState([])
-  const [accountsReady, setAccountsReady] = useState(false)
+  const [accountsFor, setAccountsFor] = useState(null)      // owner whose accounts are loaded
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [njImporting, setNjImporting] = useState(false)
   const [njSummary, setNjSummary] = useState(null)
@@ -119,10 +121,15 @@ export default function MutualFundsPage() {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
 
+  const accountsReady = accountsFor === owner
+  const holdingsKey = `${owner}:${selectedAccountId}:${holdingsReloads}`
+  const loading = !accountsReady || holdingsLoadedKey !== holdingsKey
+
   useEffect(() => {
-    setAccountsReady(false)
+    let live = true
     getAccounts()
       .then((r) => {
+        if (!live) return
         const mfAccounts = r.data.filter(
           (a) => a.account_type === 'mf_folio' && a.owner === owner
         )
@@ -130,27 +137,25 @@ export default function MutualFundsPage() {
         const preferred = mfAccounts.find((a) => a.institution === 'Kuvera') || mfAccounts[0]
         setSelectedAccountId(preferred ? String(preferred.id) : '')
       })
-      .catch(() => setError('Failed to load accounts'))
-      .finally(() => setAccountsReady(true))
+      .catch(() => live && setError('Failed to load accounts'))
+      .finally(() => live && setAccountsFor(owner))
+    return () => { live = false }
   }, [owner])
 
   useEffect(() => {
-    if (accountsReady) fetchHoldings()
-  }, [owner, selectedAccountId, accountsReady])
+    if (!accountsReady) return
+    let live = true
+    const params = { owner }
+    if (selectedAccountId) params.account_id = selectedAccountId
+    axios.get('/api/mf/holdings', { params })
+      .then((res) => live && setHoldings(res.data))
+      .catch(() => live && setError('Failed to load holdings'))
+      .finally(() => live && setHoldingsLoadedKey(holdingsKey))
+    return () => { live = false }
+  }, [owner, selectedAccountId, accountsReady, holdingsKey])
 
-  async function fetchHoldings() {
-    setLoading(true)
-    try {
-      const params = { owner }
-      if (selectedAccountId) params.account_id = selectedAccountId
-      const res = await axios.get('/api/mf/holdings', { params })
-      setHoldings(res.data)
-    } catch {
-      setError('Failed to load holdings')
-    } finally {
-      setLoading(false)
-    }
-  }
+  // Reload the holdings table (after an import or a NAV refresh)
+  const fetchHoldings = () => setHoldingsReloads((n) => n + 1)
 
   async function fetchTransactions() {
     setTxnLoading(true)

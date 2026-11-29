@@ -134,7 +134,8 @@ class AdvisorContextBuilder:
         for h in sorted(a.holdings, key=lambda x: x.current_value, reverse=True)[:CONTEXT_HOLDINGS_LIMIT]:
             p: HoldingTaxPosition | None = pos_by_key.get((h.folio_number, h.scheme_name))
             line = (
-                f"- {h.scheme_name} | folio {h.folio_number} | {h.sub_category} | {h.asset_class} | "
+                f"- {h.scheme_name} | portfolio {h.portfolio or 'unknown'} | folio {h.folio_number} | "
+                f"category {h.sub_category} | {h.asset_class} | "
                 f"value {rs(h.current_value)} ({h.weight_pct:.1f}%) | invested {rs(h.invested)} | "
                 f"gain {rs(h.pnl)} ({h.pnl_pct:.1f}%) | units {h.units:,.3f} | NAV {h.current_nav:,.4f}"
             )

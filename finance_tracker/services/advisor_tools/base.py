@@ -6,10 +6,15 @@ sends every tool's spec to the model, the model asks for a tool by name, and
 ToolRegistry.execute runs it and returns JSON text for the model to read.
 Errors are returned to the model as text (is_error=True) so it can retry or
 explain, instead of failing the whole chat.
+
+Tools that change data (request_patterns set) are offered only when the user's
+latest message matches all their patterns, so the model cannot call them on its
+own initiative: for_message() leaves them out of the request otherwise.
 """
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -32,6 +37,15 @@ class AdvisorTool(ABC):
     name:         str = ""
     description:  str = ""
     input_schema: dict = {}
+    # Empty: a read-only tool, always offered. Otherwise all must match the user's message.
+    request_patterns: tuple[str, ...] = ()
+
+    @property
+    def changes_data(self) -> bool:
+        return bool(self.request_patterns)
+
+    def requested_in(self, message: str) -> bool:
+        return all(re.search(p, message, re.IGNORECASE) for p in self.request_patterns)
 
     def spec(self) -> dict:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
@@ -48,6 +62,12 @@ class ToolRegistry:
 
     def __bool__(self) -> bool:
         return bool(self._tools)
+
+    def for_message(self, message: str) -> "ToolRegistry":
+        """The tools to offer for this user message: read tools, plus data-changing
+        tools only when the message asks for them."""
+        return ToolRegistry([t for t in self._tools.values()
+                             if not t.changes_data or t.requested_in(message)])
 
     def names(self) -> list[str]:
         return list(self._tools)

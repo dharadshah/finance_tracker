@@ -48,10 +48,6 @@ export default function SpeedForcePage() {
     ? (investment.total_expected_return || 0)
     : 0
 
-  const overallProgressPct = useMemo(() => {
-    if (!totalExpected || !investment) return 0
-    return ((totalReceived + (investment.salvage_value || 0)) / totalExpected) * 100
-  }, [totalReceived, totalExpected, investment])
 
   if (loading) return <div className="text-gray-500">Loading...</div>
   if (error) return <div className="p-3 bg-red-50 text-red-700 rounded-lg">{error}</div>

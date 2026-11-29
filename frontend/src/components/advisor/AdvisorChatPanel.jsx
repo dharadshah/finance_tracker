@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ADVISOR_LABELS as L,
   ADVISOR_ROLES,
+  ADVISOR_TOOL_LABELS,
   MAX_HISTORY_SENT,
   MAX_MESSAGE_CHARS,
 } from '../../constants/advisor'
@@ -16,7 +17,6 @@ import {
 export default function AdvisorChatPanel({
   owner,
   onSend,
-  suggestions,
   title = L.CHAT_TITLE,
   subtitle = L.CHAT_SUBTITLE,
   placeholder = L.CHAT_PLACEHOLDER,
@@ -51,7 +51,7 @@ export default function AdvisorChatPanel({
     try {
       const data = await onSend(owner, next.slice(-MAX_HISTORY_SENT), { signal: controller.signal, requestId })
       if (pendingRef.current !== pending) return          // stopped meanwhile
-      setMessages([...next, { role: ADVISOR_ROLES.ASSISTANT, content: data.reply }])
+      setMessages([...next, { role: ADVISOR_ROLES.ASSISTANT, content: data.reply, tools: data.tools_used || [] }])
     } catch (e) {
       if (pendingRef.current !== pending || controller.signal.aborted) return   // Stop already handled it
       setError(e.response?.data?.detail || L.CHAT_FAILED)
@@ -104,23 +104,6 @@ export default function AdvisorChatPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        {messages.length === 0 && !sending && (
-          <div>
-            <div className="text-xs text-gray-500 mb-2">{L.CHAT_EMPTY}</div>
-            <div className="space-y-2">
-              {suggestions.map((q) => (
-                <button
-                  key={q}
-                  onClick={() => send(q)}
-                  className="block w-full text-left text-sm text-gray-700 bg-gray-50 hover:bg-blue-50 hover:text-blue-700 border border-gray-200 rounded-lg px-3 py-2"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         {messages.map((m, i) => (
           <div key={i} className={m.role === ADVISOR_ROLES.USER ? 'flex justify-end' : 'flex justify-start'}>
             <div
@@ -134,6 +117,11 @@ export default function AdvisorChatPanel({
                 {m.role === ADVISOR_ROLES.USER ? L.YOU : L.ADVISOR}
               </div>
               {m.content}
+              {m.tools?.length > 0 && (
+                <div className="text-xs text-gray-400 mt-2 pt-2 border-t border-gray-200">
+                  {L.TOOLS_USED} {[...new Set(m.tools)].map((t) => ADVISOR_TOOL_LABELS[t] || t).join(', ')}
+                </div>
+              )}
             </div>
           </div>
         ))}

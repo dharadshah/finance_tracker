@@ -1,23 +1,24 @@
 import { useEffect, useState, useMemo } from 'react'
 import axios from 'axios'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 
 const fmt = (n) => `Rs.${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 
 export default function StockReinvestmentPage() {
   const { owner } = useOwner()
   const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loadedFor, setLoadedFor] = useState(null)   // owner whose summary is shown
   const [error, setError] = useState(null)
+  const loading = loadedFor !== owner
 
   useEffect(() => {
-    setLoading(true)
-    setError(null)
+    let live = true
     axios
       .get('/api/stock-reinvestment/summary', { params: { owner } })
-      .then((r) => setRows(r.data))
-      .catch(() => setError('Failed to load stock reinvestment summary'))
-      .finally(() => setLoading(false))
+      .then((r) => { if (live) { setRows(r.data); setError(null) } })
+      .catch(() => live && setError('Failed to load stock reinvestment summary'))
+      .finally(() => live && setLoadedFor(owner))
+    return () => { live = false }
   }, [owner])
 
   const totalInvestment = useMemo(() => rows.reduce((s, r) => s + r.investment, 0), [rows])

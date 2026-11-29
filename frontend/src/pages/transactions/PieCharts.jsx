@@ -5,7 +5,7 @@ const COLORS = [
   '#06b6d4', '#f97316', '#84cc16', '#ec4899', '#6b7280',
 ]
 
-function PieChart({ title, data, totalLabel }) {
+function PieChart({ title, data }) {
   const total = data.reduce((sum, d) => sum + d.value, 0)
 
   if (data.length === 0) {
@@ -17,16 +17,16 @@ function PieChart({ title, data, totalLabel }) {
     )
   }
 
-  let angle = -Math.PI / 2
   const cx = 80, cy = 80, r = 70
+  const sweeps = data.map((d) => (d.value / total) * 2 * Math.PI)
+  const starts = sweeps.map((_, i) => -Math.PI / 2 + sweeps.slice(0, i).reduce((a, b) => a + b, 0))
 
   const slices = data.map((d, i) => {
-    const sweep = (d.value / total) * 2 * Math.PI
-    const x1 = cx + r * Math.cos(angle)
-    const y1 = cy + r * Math.sin(angle)
-    angle += sweep
-    const x2 = cx + r * Math.cos(angle)
-    const y2 = cy + r * Math.sin(angle)
+    const sweep = sweeps[i]
+    const x1 = cx + r * Math.cos(starts[i])
+    const y1 = cy + r * Math.sin(starts[i])
+    const x2 = cx + r * Math.cos(starts[i] + sweep)
+    const y2 = cy + r * Math.sin(starts[i] + sweep)
     const large = sweep > Math.PI ? 1 : 0
     return {
       path: `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`,

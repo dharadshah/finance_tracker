@@ -1,6 +1,4 @@
-import { NavLink, useLocation } from 'react-router-dom'
-import { useState } from 'react'
-import { useOwner } from '../context/OwnerContext'
+import { NavLink } from 'react-router-dom'
 
 
 const navGroups = [
@@ -51,9 +49,6 @@ const navGroups = [
 ]
 
 export default function Layout({ children }) {
-  const { owner, setOwner } = useOwner()
-  const owners = ['Dhara', 'Yashvi', 'Jisha']
-  
   return (
     <div className="min-h-screen bg-gray-50 flex">
       <aside className="w-56 bg-white border-r border-gray-200 min-h-screen flex flex-col">

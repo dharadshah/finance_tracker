@@ -314,7 +314,9 @@ class MarketDataService:
         self._yahoo = yahoo or YahooChartClient()
         self._mfapi = mfapi or MfapiClient()
 
-    def refresh(self) -> RefreshSummary:
+    def refresh(self, funds_only: bool = False) -> RefreshSummary:
+        """Fetch prices, NAVs and benchmarks. funds_only skips stocks and benchmarks
+        (used by the advisor's refresh_fund_navs tool)."""
         started = time.time()
         summary = RefreshSummary()
         symbols, funds, first_flow = self._targets()
@@ -322,8 +324,9 @@ class MarketDataService:
         bench_since = (first_flow or since) - timedelta(days=BENCHMARK_LEAD_DAYS)
 
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-            stock_jobs = [pool.submit(self._fetch_stock, s, since) for s in symbols]
-            bench_jobs = {b: pool.submit(self._fetch_benchmark, b, bench_since) for b in Benchmark.ALL}
+            stock_jobs = [] if funds_only else [pool.submit(self._fetch_stock, s, since) for s in symbols]
+            bench_jobs = {} if funds_only else {
+                b: pool.submit(self._fetch_benchmark, b, bench_since) for b in Benchmark.ALL}
             try:
                 schemes = self._mfapi.scheme_list()
             except Exception as exc:

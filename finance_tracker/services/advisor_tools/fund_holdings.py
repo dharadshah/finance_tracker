@@ -3,17 +3,15 @@ find_fund_holdings: where a mutual fund is held and what it is worth now.
 
 Searches mf_holdings across every account and owner, so the answer can say
 which portfolio (Kuvera, NJ India, ...) and folio hold the fund. Current value
-uses the same NAV the MF Analysis page shows: the cached AMFI daily NAV first,
-then Kuvera's NAV from the last import, then mf_nav_history, else cost.
+uses the same NAV the MF Analysis page shows (services/fund_navs.py).
 """
 
 import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from finance_tracker.constants.advisor_tools import (
@@ -26,23 +24,16 @@ from finance_tracker.constants.advisor_tools import (
     ToolMessages,
     ToolName,
 )
-from finance_tracker.constants.portfolio_analysis import STALE_PRICE_DAYS
 from finance_tracker.database import get_session
-from finance_tracker.models.account import Account
-from finance_tracker.models.investment import MFHolding, MFNavHistory, MFTransaction
+from finance_tracker.models.account import Account, AccountType
+from finance_tracker.models.investment import MFHolding
 from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
-from finance_tracker.services.market_data_service import MarketDataRepository, fund_key
+from finance_tracker.services.fund_categories import FundCategory, FundCategoryResolver
+from finance_tracker.services.fund_navs import FundNavResolver, NavQuote
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 _WORD = re.compile(r"[a-z0-9]+")
-
-
-@dataclass
-class NavQuote:
-    nav:    float
-    date:   date | None
-    source: str
 
 
 def name_tokens(text: str) -> set[str]:
@@ -51,6 +42,15 @@ def name_tokens(text: str) -> set[str]:
     for w in _WORD.findall(text.lower()):
         words.extend(FUND_NAME_SYNONYMS.get(w, w).split())
     return {w for w in words if w not in FUND_NAME_STOPWORDS}
+
+
+def match_schemes(query: str, scheme_names: list[str]) -> list[str]:
+    """Scheme names containing every word of the query (an exact name wins outright)."""
+    exact = [n for n in scheme_names if n.lower().strip() == query.lower().strip()]
+    if exact:
+        return exact[:1]
+    wanted = name_tokens(query)
+    return [n for n in scheme_names if wanted and wanted <= name_tokens(n)]
 
 
 class FindFundHoldingsTool(AdvisorTool):
@@ -75,9 +75,11 @@ class FindFundHoldingsTool(AdvisorTool):
             matches = [(h, a) for h, a in rows if wanted <= name_tokens(h.scheme_name)]
             if not matches:
                 raise ToolError(ToolMessages.NO_FUND_MATCH.format(query=query))
-            navs = self._resolve_navs(session, {h.scheme_name for h, _ in matches})
-
-        holdings = [self._row(h, a, navs.get(h.scheme_name)) for h, a in matches if h.units > 0]
+            navs = FundNavResolver(session, self._today()).resolve({h.scheme_name for h, _ in matches})
+            categories = FundCategoryResolver(session)
+            checked = self._portfolios_checked(session, rows)
+            holdings = [self._row(h, a, navs.get(h.scheme_name), categories.resolve(h.scheme_name))
+                        for h, a in matches if h.units > 0]
         holdings.sort(key=lambda r: r["current_value"], reverse=True)
         return {
             "query": query,
@@ -86,44 +88,30 @@ class FindFundHoldingsTool(AdvisorTool):
             "total_current_value": round(sum(r["current_value"] for r in holdings), 2),
             "total_invested": round(sum(r["invested"] for r in holdings), 2),
             "holdings": holdings[:MAX_FUND_MATCHES],
+            "portfolios_checked": checked,
         }
 
-    def _resolve_navs(self, session: Session, schemes: set[str]) -> dict[str, NavQuote]:
-        """scheme name -> latest NAV, using the first source that has one."""
-        out: dict[str, NavQuote] = {}
-        repo = MarketDataRepository(session)
-        keys = {s: fund_key(s) for s in schemes}
-        info = repo.series_info(list(keys.values()))
-        cached = repo.load_history(list(keys.values()),
-                                   since=self._today() - timedelta(days=STALE_PRICE_DAYS * 4))
-        for s, key in keys.items():
-            series, points = info.get(key), cached.get(key) or []
-            if points and series and series.source_id:
-                out[s] = NavQuote(points[-1][1], points[-1][0], NavSource.AMFI)
-
-        missing = schemes - out.keys()
-        if missing:
-            rows = session.execute(
-                select(MFTransaction.scheme_name, MFTransaction.txn_date, MFTransaction.current_nav)
-                .where(MFTransaction.scheme_name.in_(missing), MFTransaction.current_nav.is_not(None))
-                .order_by(MFTransaction.txn_date)
-            ).all()
-            for name, txn_date, nav in rows:            # later rows overwrite earlier ones
-                out[name] = NavQuote(float(nav), txn_date, NavSource.KUVERA)
-
-        missing = {s.lower().strip(): s for s in schemes - out.keys()}
-        if missing:
-            stmt = (select(MFNavHistory)
-                    .where(func.lower(func.trim(MFNavHistory.scheme_name)).in_(list(missing)))
-                    .order_by(MFNavHistory.nav_date))
-            for r in session.execute(stmt).scalars():
-                name = missing.get(r.scheme_name.lower().strip())
-                if name:
-                    out[name] = NavQuote(float(r.nav), r.nav_date, NavSource.NAV_HISTORY)
+    @staticmethod
+    def _portfolios_checked(session: Session, rows) -> list[dict]:
+        """Every mutual fund portfolio, with how many holdings it has, so an answer can
+        say a fund is not recorded on a platform rather than guess."""
+        counts: dict[int, int] = {}
+        for h, a in rows:
+            counts[a.id] = counts.get(a.id, 0) + 1
+        accounts = session.execute(
+            select(Account).where(Account.account_type == AccountType.MF_FOLIO).order_by(Account.id)
+        ).scalars().all()
+        out = []
+        for a in accounts:
+            entry = {"portfolio": a.name, "platform": a.institution, "owner": a.owner,
+                     "holdings_recorded": counts.get(a.id, 0)}
+            if not counts.get(a.id):
+                entry["note"] = ToolMessages.NO_HOLDINGS_IN_PORTFOLIO
+            out.append(entry)
         return out
 
     @staticmethod
-    def _row(h: MFHolding, a: Account, nav: NavQuote | None) -> dict:
+    def _row(h: MFHolding, a: Account, nav: NavQuote | None, category: FundCategory) -> dict:
         units = float(h.units)
         avg_nav = float(h.avg_nav)
         invested = float(h.invested_amount) if h.invested_amount is not None else units * avg_nav
@@ -137,6 +125,9 @@ class FindFundHoldingsTool(AdvisorTool):
             "platform": a.institution,
             "folio": h.folio_number,
             "scheme_name": h.scheme_name,
+            "category": category.sub_category,
+            "asset_class": category.asset_class,
+            "category_source": category.source,
             "units": round(units, 4),
             "average_nav": round(avg_nav, 4),
             "invested": round(invested, 2),

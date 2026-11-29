@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getAccounts } from '../../api/accounts'
 import axios from 'axios'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 
 export default function DashboardPage() {
   const { owner, setOwner } = useOwner()

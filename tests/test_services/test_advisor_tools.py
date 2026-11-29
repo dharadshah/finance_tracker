@@ -33,6 +33,7 @@ def session_factory():
         s.add_all([
             Account(id=4, name="Kuvera Portfolio", institution="Kuvera", owner="Dhara", account_type="mf_folio"),
             Account(id=12, name="NJ India Invest", institution="NJ India Invest", owner="Dhara", account_type="mf_folio"),
+            Account(id=13, name="Groww MF", institution="Groww", owner="Dhara", account_type="mf_folio"),
         ])
         s.add_all([
             MFHolding(account_id=4, scheme_code="x1", scheme_name=KOTAK, folio_number="9038387/25",
@@ -52,7 +53,10 @@ def session_factory():
             # Parag Parikh also has a Kuvera NAV and a cached AMFI NAV; AMFI must win
             MFTransaction(folio_number="P-1", scheme_name=PARAG, txn_date=date(2024, 7, 4), amount=Decimal("3000"),
                           units=Decimal("50"), order_type="buy", nav=Decimal("60"), current_nav=Decimal("75")),
-            MarketSeries(series_key=f"MF:{PARAG}", kind="fund", name=PARAG, source_id="122639"),
+            MarketSeries(series_key=f"MF:{PARAG}", kind="fund", name=PARAG, source_id="122639",
+                         category="Equity Scheme - Flexi Cap Fund"),
+            MarketSeries(series_key=f"MF:{KOTAK}", kind="fund", name=KOTAK, source_id="120164",
+                         category="Equity Scheme - Small Cap Fund"),
             MarketPriceHistory(series_key=f"MF:{PARAG}", price_date=date(2026, 11, 26), close=Decimal("88")),
             MarketPriceHistory(series_key=f"MF:{PARAG}", price_date=date(2026, 11, 27), close=Decimal("89.5")),
         ])
@@ -63,6 +67,10 @@ def session_factory():
         session = Session()
         try:
             yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
         finally:
             session.close()
 
@@ -223,3 +231,110 @@ def test_groq_answers_without_tools(monkeypatch):
     reply = client.complete_with_tools("sys", [{"role": "user", "content": "q"}],
                                        ToolRegistry([]), max_tokens=100)
     assert reply.text == "plain answer" and reply.tools_used == []
+
+
+# -- categories -------------------------------------------------------------------
+
+def test_holdings_carry_the_amfi_category_and_every_portfolio_checked(session_factory):
+    data = FindFundHoldingsTool(session_factory, today=lambda: TODAY).run({"fund_name": "Kotak Small Cap Direct"})
+    row = data["holdings"][0]
+    assert row["category"] == "Small Cap" and row["asset_class"] == "Equity"
+    assert row["category_source"] == "AMFI category"
+    checked = {p["portfolio"]: p for p in data["portfolios_checked"]}
+    assert checked["Kuvera Portfolio"]["holdings_recorded"] == 2
+    assert checked["Groww MF"]["holdings_recorded"] == 0 and "note" in checked["Groww MF"]
+
+
+def test_category_order_user_then_amfi_then_name(session_factory):
+    from finance_tracker.services.fund_categories import FundCategoryResolver, set_fund_category
+    with session_factory() as s:
+        r = FundCategoryResolver(s)
+        assert r.resolve(KOTAK).source == "AMFI category"
+        guessed = r.resolve("Kotak Small Cap Fund Regular Growth")          # no AMFI match stored
+        assert guessed.sub_category == "Small Cap" and guessed.source == "guessed from the fund name"
+        assert r.resolve("Some Unknown Scheme").sub_category == "Other"
+        set_fund_category(s, KOTAK, "Mid Cap", "Equity")
+    with session_factory() as s:
+        mine = FundCategoryResolver(s).resolve(KOTAK)
+        assert (mine.sub_category, mine.source) == ("Mid Cap", "set by you")
+
+
+def test_set_fund_category_saves_and_clears(session_factory):
+    from finance_tracker.services.advisor_tools import SetFundCategoryTool
+    tool = SetFundCategoryTool(session_factory)
+    out = tool.run({"fund_name": "Kotak Small Cap Growth Direct Plan", "category": "small cap"})
+    assert out["before"]["category"] == "Small Cap" and out["after"]["source"] == "set by you"
+    assert out["after"]["asset_class"] == "Equity"
+    out = tool.run({"fund_name": KOTAK, "category": "Gold"})
+    assert out["after"]["asset_class"] == "Gold"
+    found = FindFundHoldingsTool(session_factory, today=lambda: TODAY).run({"fund_name": KOTAK})
+    assert found["holdings"][0]["category"] == "Gold"
+    out = tool.run({"fund_name": KOTAK, "category": "Automatic"})
+    assert out["after"]["source"] == "AMFI category" and out["after"]["category"] == "Small Cap"
+
+
+def test_set_fund_category_rejects_unclear_requests(session_factory):
+    from finance_tracker.services.advisor_tools import SetFundCategoryTool
+    registry = ToolRegistry([SetFundCategoryTool(session_factory)])
+    ambiguous = registry.execute("set_fund_category", {"fund_name": "Kotak Small Cap", "category": "Small Cap"})
+    assert ambiguous.is_error and "several funds" in ambiguous.content
+    assert registry.execute("set_fund_category", {"fund_name": PARAG, "category": "Tiny Cap"}).is_error
+    assert registry.execute("set_fund_category",
+                            {"fund_name": PARAG, "category": "Flexi Cap", "asset_class": "Crypto"}).is_error
+
+
+# -- data-changing tools are offered only when asked --------------------------------
+
+@pytest.mark.parametrize("message, offered", [
+    ("In which portfolio do I have Kotak Small Cap?", {"find_fund_holdings"}),
+    ("Is my NAV updated?", {"find_fund_holdings"}),
+    ("Which category is Kotak Small Cap in?", {"find_fund_holdings"}),
+    ("Please refresh the NAVs for my mutual funds", {"find_fund_holdings", "refresh_fund_navs"}),
+    ("Kotak is classed as Other, change it to Small Cap", {"find_fund_holdings", "set_fund_category"}),
+    ("Set the category of Quant ELSS to ELSS", {"find_fund_holdings", "set_fund_category"}),
+])
+def test_write_tools_need_an_explicit_request(message, offered):
+    from finance_tracker.services.advisor_tools import mf_advisor_tools
+    assert set(mf_advisor_tools().for_message(message).names()) == offered
+
+
+def test_refresh_tool_reports_the_summary():
+    from finance_tracker.services.advisor_tools import RefreshFundNavsTool
+    from finance_tracker.services.market_data_service import RefreshSummary
+    tool = RefreshFundNavsTool(refresh=lambda: RefreshSummary(funds_verified=36, funds_unmatched=["X: no match"],
+                                                              seconds=12.5))
+    assert tool.run({}) == {"funds_refreshed": 36, "funds_not_matched": ["X: no match"], "errors": [],
+                            "seconds": 12.5}
+
+    def boom():
+        raise RuntimeError("mfapi.in down")
+    assert ToolRegistry([RefreshFundNavsTool(refresh=boom)]).execute("refresh_fund_navs", {}).is_error
+
+
+def test_chat_offers_refresh_only_when_asked():
+    from finance_tracker.services.advisor_chat_service import BaseAdvisorChat, ChatTurn
+    from finance_tracker.services.advisor_tools import RefreshFundNavsTool
+    from finance_tracker.services.llm_client import LLMReply
+    from finance_tracker.services.market_data_service import RefreshSummary
+
+    offered = []
+
+    class Client:
+        def complete_with_tools(self, system, messages, tools, **kw):
+            offered.append(tools.names())
+            return LLMReply("ok", "m")
+
+        def complete(self, system, messages, **kw):
+            offered.append([])
+            return LLMReply("ok", "m")
+
+    class Chat(BaseAdvisorChat):
+        PROMPT = "{context}"
+
+        def build_context(self, owner, benchmark):
+            return "ctx"
+
+    chat = Chat(client=Client(), tools=ToolRegistry([RefreshFundNavsTool(refresh=lambda: RefreshSummary())]))
+    chat.chat("Dhara", [ChatTurn("user", "How are my funds doing?")])
+    chat.chat("Dhara", [ChatTurn("user", "Refresh the NAVs please")])
+    assert offered == [[], ["refresh_fund_navs"]]

@@ -1,12 +1,18 @@
 """Tools the advisor chat can call. See base.py for the interface."""
 
 from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError, ToolRegistry, ToolResult
-from finance_tracker.services.advisor_tools.fund_holdings import FindFundHoldingsTool
+from finance_tracker.services.advisor_tools.fund_holdings import FindFundHoldingsTool, match_schemes
+from finance_tracker.services.advisor_tools.fund_category import SetFundCategoryTool
+from finance_tracker.services.advisor_tools.nav_refresh import RefreshFundNavsTool
 
 
 def mf_advisor_tools() -> ToolRegistry:
-    """Tools available to the mutual fund advisor."""
-    return ToolRegistry([FindFundHoldingsTool()])
+    """Every tool of the mutual fund advisor. Use .for_message() per question."""
+    return ToolRegistry([FindFundHoldingsTool(), SetFundCategoryTool(), RefreshFundNavsTool()])
 
 
-__all__ = ["AdvisorTool", "ToolError", "ToolRegistry", "ToolResult", "FindFundHoldingsTool", "mf_advisor_tools"]
+__all__ = [
+    "AdvisorTool", "ToolError", "ToolRegistry", "ToolResult",
+    "FindFundHoldingsTool", "SetFundCategoryTool", "RefreshFundNavsTool",
+    "match_schemes", "mf_advisor_tools",
+]

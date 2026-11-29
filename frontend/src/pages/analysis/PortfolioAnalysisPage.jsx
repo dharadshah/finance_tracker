@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useOwner } from '../../context/OwnerContext'
+import { useOwner } from '../../context/owner'
 import { getAnalysis, refreshMarketData } from '../../api/portfolioAnalysis'
 import { sendAdvisorChat, sendStockAdvisorChat } from '../../api/advisor'
-import {
-  ANALYSIS_CHAT_LABELS as CL, ANALYSIS_PAGE_SUGGESTED_QUESTIONS, STOCK_SUGGESTED_QUESTIONS,
-} from '../../constants/advisor'
+import { ANALYSIS_CHAT_LABELS as CL } from '../../constants/advisor'
 import AdvisorChatPanel from '../../components/advisor/AdvisorChatPanel'
 import {
   ANALYSIS_LABELS as L, ASSET, BENCHMARK_OPTIONS, DEFAULT_PERIOD, MOVERS_RANGE, PAGE_TEXT,
@@ -102,7 +100,6 @@ export default function PortfolioAnalysisPage({ asset }) {
           key={`${asset}-${owner}`}
           owner={owner}
           onSend={sendChat}
-          suggestions={isFunds ? ANALYSIS_PAGE_SUGGESTED_QUESTIONS : STOCK_SUGGESTED_QUESTIONS}
           title={isFunds ? CL.FUND_TITLE : CL.STOCK_TITLE}
           subtitle={isFunds ? CL.FUND_SUBTITLE : CL.STOCK_SUBTITLE}
           {...(isFunds ? {} : { placeholder: CL.STOCK_PLACEHOLDER })}
