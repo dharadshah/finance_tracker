@@ -129,18 +129,29 @@ class BaseAdvisorChat:
     def chat(self, owner: str, history: list[ChatTurn], benchmark: str = Benchmark.TOTAL,
              cancel: CancelToken | None = None) -> AdvisorReply:
         self._validate(history)
+        turns = history[-MAX_HISTORY_MESSAGES:]
+        while turns and turns[0].role != ChatRole.USER:     # providers expect a user turn first
+            turns = turns[1:]
+        messages = [{"role": t.role, "content": t.content.strip()} for t in turns]
+        return self._answer(owner, messages, benchmark, cancel,
+                            self._tools.for_message(history[-1].content), ADVISOR_MAX_TOKENS)
+
+    def run_task(self, owner: str, task: str, max_tokens: int,
+                 benchmark: str = Benchmark.TOTAL, cancel: CancelToken | None = None) -> AdvisorReply:
+        """One request from the app itself (for example the Rebalance report): same
+        advisor, context and read-only tools as the chat, no data-changing tools."""
+        return self._answer(owner, [{"role": ChatRole.USER, "content": task}], benchmark, cancel,
+                            self._tools.read_only(), max_tokens)
+
+    def _answer(self, owner: str, messages: list[dict], benchmark: str, cancel: CancelToken | None,
+                tools: ToolRegistry, max_tokens: int) -> AdvisorReply:
         self._check(cancel)
         context = self.build_context(owner, benchmark)
         self._check(cancel)          # building the context takes a moment; skip the LLM if stopped
         if context is None:
             raise AdvisorError(self.NO_HOLDINGS_MESSAGE.format(owner=owner))
-
         system = self.PROMPT.format(owner=owner, context=context, **_tax_placeholders())
-        turns = history[-MAX_HISTORY_MESSAGES:]
-        while turns and turns[0].role != ChatRole.USER:     # providers expect a user turn first
-            turns = turns[1:]
-        messages = [{"role": t.role, "content": t.content.strip()} for t in turns]
-        reply = self._call_llm(system, messages, cancel, self._tools.for_message(history[-1].content))
+        reply = self._call_llm(system, messages, cancel, tools, max_tokens)
         return AdvisorReply(reply=reply.text, model=reply.model, generated_at=datetime.now(),
                             tools_used=list(reply.tools_used))
 
@@ -178,16 +189,17 @@ class BaseAdvisorChat:
         return self._client
 
     def _call_llm(self, system: str, messages: list[dict],
-                  cancel: CancelToken | None = None, tools: ToolRegistry | None = None) -> LLMReply:
+                  cancel: CancelToken | None = None, tools: ToolRegistry | None = None,
+                  max_tokens: int = ADVISOR_MAX_TOKENS) -> LLMReply:
         """tools: the tools offered for this question (see ToolRegistry.for_message)."""
         client = self._get_client()
         try:
             if tools:
                 reply = client.complete_with_tools(system, messages, tools,
-                                                   max_tokens=ADVISOR_MAX_TOKENS,
+                                                   max_tokens=max_tokens,
                                                    temperature=ADVISOR_TEMPERATURE, cancel=cancel)
             else:
-                reply = client.complete(system, messages, max_tokens=ADVISOR_MAX_TOKENS,
+                reply = client.complete(system, messages, max_tokens=max_tokens,
                                         temperature=ADVISOR_TEMPERATURE, cancel=cancel)
         except LLMCancelled as exc:
             logger.info("Advisor request stopped by the user")

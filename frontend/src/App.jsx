@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import AccountsPage from './pages/accounts/AccountsPage'
 import ImportPage from './pages/import/ImportPage'
@@ -10,7 +10,6 @@ import MutualFundsPage from './pages/mutualfunds/MutualFundsPage'
 import DashboardPage from './pages/dashboard/DashboardPage'
 import DividendsPage from './pages/dividends/DividendsPage'
 import StocksPage from './pages/stocks/StocksPage'
-import MFInvestmentTrackerPage from './pages/mutualfunds/MFInvestmentTrackerPage'
 import SpeedForcePage from './pages/alternative/SpeedForcePage'
 import RebalancePage from './pages/mutualfunds/RebalancePage'
 import MFAnalysisPage from './pages/mutualfunds/MFAnalysisPage'
@@ -35,7 +34,7 @@ export default function App() {
         <Route path="/dividends" element={<DividendsPage />} />
         <Route path="/stocks" element={<StocksPage />} />
         <Route path="/stock-reinvestment" element={<StockReinvestmentPage />} />
-        <Route path="/mf-investment" element={<MFInvestmentTrackerPage />} />
+        <Route path="/mf-investment" element={<Navigate to="/mutual-funds?tab=investment" replace />} />
         <Route path="/speedforce" element={<SpeedForcePage />} />
         <Route path="/rebalance" element={<RebalancePage />} />
         <Route path="/mf-analysis" element={<MFAnalysisPage />} />

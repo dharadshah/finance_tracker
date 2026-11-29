@@ -179,15 +179,22 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   (same folio, date, type and units); holdings are rebuilt from all transactions.
 - **NJ India Invest XLS import**: redemptions mapped to the right Kuvera scheme
   (`NJ_FOLIO_SCHEME_MAP` in `services/mf_import_service.py`).
-- **Mutual Funds page**: holdings with invested, current value, P&L and XIRR; sortable
-  columns; category; allocation pies; transaction history with date filter.
-- **NAV refresh** from AMFI, with manual name overrides in `NAVFetcher.MANUAL_OVERRIDES`.
+- **Mutual Funds page** with tabs (`/mutual-funds?tab=<key>` opens one directly):
+  - Holdings: invested, current value, P&L and XIRR, sortable columns, category,
+    allocation pies, and the date of the NAVs shown.
+  - Transactions: history with a date filter.
+  - Investment Tracker: monthly investments (MF buys above Rs 10,000 plus alternative
+    investments) against redemptions. The old `/mf-investment` link opens this tab.
+  - Tax: capital gains tax for the financial year and the tax position by fund.
+  - Target: asset allocation against the risk profile targets.
+- **NAV refresh** (Refresh NAV button): updates the verified AMFI NAVs that the Mutual
+  Funds, MF Analysis and advisor pages all use (about a minute), then the older NAV table.
 - **Fund metadata**: AMFI code, fund house, category and asset class from mfapi.in.
-- **Investment Tracker**: monthly investments (MF buys above Rs 10,000 plus alternative
-  investments) against redemptions.
 - **Rebalance**: portfolio analyzer (allocation vs target, overlaps, sector concentration,
-  tax) plus an AI report with fund actions, allocation plan and advisor note.
-- **MF Analysis (advisor chat)**: holdings snapshot, allocation vs target, FIFO capital
+  tax) plus an AI report with fund actions, allocation plan and advisor note. The report is
+  written by the same MF advisor as the chat (same prompt, portfolio context and read-only
+  tools), asked for a JSON report.
+- **MF Analysis (advisor chat)**: holdings snapshot, FIFO capital
   gains tax position for the financial year, tax position per fund, and a chat with an
   AI investment adviser that sees all of it. A Stop button cancels an answer in progress.
 - **Advisor tools** (Anthropic only): besides the summary in its prompt, the MF advisor

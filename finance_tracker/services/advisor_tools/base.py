@@ -69,6 +69,10 @@ class ToolRegistry:
         return ToolRegistry([t for t in self._tools.values()
                              if not t.changes_data or t.requested_in(message)])
 
+    def read_only(self) -> "ToolRegistry":
+        """Only the tools that never change data (for reports run without a user message)."""
+        return ToolRegistry([t for t in self._tools.values() if not t.changes_data])
+
     def names(self) -> list[str]:
         return list(self._tools)
 

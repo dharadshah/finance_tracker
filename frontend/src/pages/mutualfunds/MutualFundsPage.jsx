@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useOwner } from '../../context/owner'
 import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
+import { useAdvisorSnapshot } from '../../hooks/useAdvisorSnapshot'
+import MFInvestmentTracker from '../../components/mutualfunds/MFInvestmentTracker'
+import { fmtDate } from '../../utils/mfFormat'
+import {
+  AllocationSection, CapitalGainsSection, TaxPositionSection,
+} from '../../components/mutualfunds/MFSnapshotSections'
+import {
+  MF_DEFAULT_TAB, MF_SEARCH_TABS, MF_SNAPSHOT_TABS, MF_TAB_TEXT as T, MF_TABS,
+} from '../../constants/mutualFunds'
 
 const CATEGORY_COLORS = {
   'Small Cap': '#dc2626',
@@ -105,7 +115,16 @@ export default function MutualFundsPage() {
   const [importing, setImporting] = useState(false)
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState(null)
-  const [activeTab, setActiveTab] = useState('holdings')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [activeTab, setActiveTabState] = useState(() => {
+    const t = searchParams.get('tab')
+    return MF_TABS.some((x) => x.key === t) ? t : MF_DEFAULT_TAB
+  })
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab)
+    setSearchParams(tab === MF_DEFAULT_TAB ? {} : { tab }, { replace: true })
+  }
+  const snapshot = useAdvisorSnapshot(owner, MF_SNAPSHOT_TABS.includes(activeTab))
   const [transactions, setTransactions] = useState([])
   const [txnLoading, setTxnLoading] = useState(false)
   const [search, setSearch] = useState('')
@@ -123,6 +142,15 @@ export default function MutualFundsPage() {
 
   const accountsReady = accountsFor === owner
   const holdingsKey = `${owner}:${selectedAccountId}:${holdingsReloads}`
+
+  // How current the NAVs in the holdings table are (same NAVs as MF Analysis)
+  const navStatus = useMemo(() => {
+    const dated = holdings.filter((h) => h.nav_date)
+    if (dated.length === 0) return null
+    const amfi = dated.filter((h) => h.nav_source?.startsWith('AMFI'))
+    const latest = (amfi.length ? amfi : dated).map((h) => h.nav_date).sort().at(-1)
+    return { latest: fmtDate(latest), stale: dated.length - amfi.length, atCost: holdings.length - dated.length }
+  }, [holdings])
   const loading = !accountsReady || holdingsLoadedKey !== holdingsKey
 
   useEffect(() => {
@@ -176,6 +204,7 @@ export default function MutualFundsPage() {
       const res = await axios.post('/api/mf/nav/refresh')
       setNavSummary(res.data)
       fetchHoldings()
+      snapshot.reload()
     } catch {
       setError('Failed to refresh NAV')
     } finally {
@@ -364,17 +393,17 @@ export default function MutualFundsPage() {
       {/* NAV refresh summary */}
       {navSummary && (
         <div className="mb-6 bg-white rounded-xl border border-green-200 p-4">
-          <h3 className="font-medium mb-3">NAV Refreshed</h3>
+          <h3 className="font-medium mb-3">{T.NAV_REFRESHED}</h3>
           <div className="grid grid-cols-3 gap-4 text-sm">
-            <div><div className="text-gray-500">Matched</div><div className="font-bold">{navSummary.matched}</div></div>
-            <div><div className="text-gray-500">Already Current</div><div className="font-bold">{navSummary.already_current}</div></div>
-            <div><div className="text-gray-500">Unmatched</div><div className="font-bold text-red-500">{navSummary.errors.length}</div></div>
+            <div><div className="text-gray-500">{T.NAV_FUNDS}</div><div className="font-bold">{navSummary.funds_refreshed}</div></div>
+            <div><div className="text-gray-500">{T.NAV_NOT_MATCHED}</div><div className="font-bold text-red-500">{navSummary.funds_not_matched.length}</div></div>
+            <div><div className="text-gray-500">{T.NAV_SECONDS}</div><div className="font-bold">{navSummary.seconds}</div></div>
           </div>
-          {navSummary.errors.length > 0 && (
+          {navSummary.funds_not_matched.length > 0 && (
             <details className="mt-3">
-              <summary className="text-xs text-gray-500 cursor-pointer">Show unmatched funds</summary>
+              <summary className="text-xs text-gray-500 cursor-pointer">{T.NAV_SHOW_UNMATCHED}</summary>
               <div className="mt-2 space-y-1">
-                {navSummary.errors.map((e, i) => <div key={i} className="text-xs text-red-500">{e}</div>)}
+                {navSummary.funds_not_matched.map((e, i) => <div key={i} className="text-xs text-red-500">{e}</div>)}
               </div>
             </details>
           )}
@@ -409,25 +438,50 @@ export default function MutualFundsPage() {
 
       {/* Tabs */}
       <div className="flex gap-4 border-b border-gray-200 mb-4">
-        {['holdings', 'transactions'].map((tab) => (
+        {MF_TABS.map(({ key: tab, label }) => (
           <button
             key={tab}
             onClick={() => {
               setActiveTab(tab)
               if (tab === 'transactions' && transactions.length === 0) fetchTransactions()
             }}
-            className={`pb-2 text-sm font-medium capitalize border-b-2 transition-colors ${
+            className={`pb-2 text-sm font-medium border-b-2 transition-colors ${
               activeTab === tab
                 ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-gray-500 hover:text-gray-900'
             }`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
 
+      {/* Investment Tracker tab */}
+      {activeTab === 'investment' && <MFInvestmentTracker />}
+
+      {/* Tax and Target tabs: the same snapshot as the MF Analysis page */}
+      {MF_SNAPSHOT_TABS.includes(activeTab) && (
+        <div className="space-y-6">
+          {snapshot.error && <div className="p-3 bg-red-50 text-red-700 rounded-lg text-sm">{snapshot.error}</div>}
+          {snapshot.loading && !snapshot.snap && <div className="text-gray-500">{T.SNAPSHOT_LOADING}</div>}
+          {snapshot.snap && activeTab === 'tax' && (
+            <>
+              <p className="text-xs text-gray-500">{T.TAX_NOTE}</p>
+              <CapitalGainsSection snap={snapshot.snap} />
+              <TaxPositionSection snap={snapshot.snap} />
+            </>
+          )}
+          {snapshot.snap && activeTab === 'target' && (
+            <>
+              <p className="text-xs text-gray-500">{T.TARGET_NOTE}</p>
+              <AllocationSection snap={snapshot.snap} />
+            </>
+          )}
+        </div>
+      )}
+
       {/* Search */}
+      {MF_SEARCH_TABS.includes(activeTab) && (
       <div className="mb-4">
         <input
           type="text"
@@ -437,6 +491,7 @@ export default function MutualFundsPage() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      )}
 
       {/* Holdings tab */}
       {activeTab === 'holdings' && (
@@ -446,6 +501,13 @@ export default function MutualFundsPage() {
           <div className="text-gray-500">No holdings for this selection. Import a Kuvera CSV to get started.</div>
         ) : (
           <div className="space-y-4">
+            {navStatus && (
+              <div className="text-xs text-gray-500">
+                {T.NAV_AS_OF} {navStatus.latest}
+                {navStatus.stale > 0 && <span>. {navStatus.stale} funds {T.NAV_STALE}</span>}
+                {navStatus.atCost > 0 && <span>. {navStatus.atCost} funds {T.NAV_AT_COST}</span>}
+              </div>
+            )}
             {/* Allocation pie */}
             <div className="bg-white rounded-xl border border-gray-200 p-5">
               <div className="flex items-center justify-between mb-4">

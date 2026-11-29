@@ -186,15 +186,33 @@ def test_advisor_drops_leading_assistant_turns(monkeypatch):
     assert seen["messages"][0]["role"] == "user"
 
 
-def test_rebalancing_agent_uses_the_llm_client():
+def test_rebalancing_report_comes_from_the_mf_advisor_with_read_only_tools():
+    from datetime import date
+    from finance_tracker.services.advisor_chat_service import AdvisorChatService
+    from finance_tracker.services.advisor_tools import mf_advisor_tools
     from finance_tracker.services.llm_client import LLMReply
+    from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
     from finance_tracker.services.rebalancing_agent import RebalancingAgent
 
-    class Client:
-        def complete(self, system, messages, max_tokens, temperature=None, cancel=None):
-            return LLMReply('```json\n{"confidence_score": 80, "executive_summary": "ok"}\n```', "m")
+    seen = {}
 
-    assert RebalancingAgent(client=Client())._call_llm("context")["confidence_score"] == 80
+    class Client:
+        def complete_with_tools(self, system, messages, tools, max_tokens, **kw):
+            seen.update(system=system, task=messages[0]["content"], tools=tools.names(), max_tokens=max_tokens)
+            return LLMReply('Here it is:\n```json\n{"confidence_score": 80, "executive_summary": "ok"}\n```', "m")
+
+    class Advisor(AdvisorChatService):
+        def build_context(self, owner, benchmark=None):
+            return "HOLDINGS ..."
+
+    analysis = PortfolioAnalysis(owner="Dhara", analysis_date=date.today(), total_value=0, total_invested=0,
+                                 total_pnl=0, holdings=[], asset_allocation=None, problem_funds=[],
+                                 overlaps=[], sector_concentration=[], tax_estimates=[])
+    report = RebalancingAgent(Advisor(client=Client(), tools=mf_advisor_tools())).generate_report(analysis)
+    assert report.confidence_score == 80 and report.executive_summary == "ok"
+    assert "HOLDINGS ..." in seen["system"] and "SEBI" in seen["system"]    # the advisor's prompt and context
+    assert seen["tools"] == ["find_fund_holdings"]                         # no data-changing tools
+    assert seen["max_tokens"] >= 12000
 
 
 

@@ -1,7 +1,9 @@
 import { useEffect, useState, useMemo } from 'react'
 import axios from 'axios'
 
-export default function MFInvestmentTrackerPage() {
+// Lumpsum investments vs redemptions by month; the Investment Tracker tab of the
+// Mutual Funds page.
+export default function MFInvestmentTracker() {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -23,7 +25,6 @@ export default function MFInvestmentTrackerPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">MF Investment Tracker</h1>
       <p className="text-sm text-gray-500 mb-6">
         Tracks lumpsum investments (above Rs.10,000) vs redemptions by month.
         Positive net means redemption proceeds not yet reinvested.

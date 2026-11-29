@@ -15,7 +15,10 @@ from finance_tracker.services.nav_fetcher import NAVFetcher
 from finance_tracker.services.xirr import xirr as calculate_xirr
 
 
-from finance_tracker.utils.fund_classification import classify_fund as _classify_fund
+from finance_tracker.constants.advisor_tools import NavSource
+from finance_tracker.services.fund_categories import FundCategoryResolver
+from finance_tracker.services.fund_navs import FundNavResolver
+from finance_tracker.services.market_data_service import MarketDataService
 
 
 router = APIRouter(prefix="/api/mf", tags=["mutual_funds"])
@@ -51,6 +54,9 @@ class MFHoldingResponse(BaseModel):
     xirr:           float | None = None
     sub_category:   str | None = None
     last_updated:   date
+    current_nav:    float | None = None
+    nav_date:       date | None = None      # None: no NAV stored, valued at cost
+    nav_source:     str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -135,7 +141,6 @@ async def import_nj_india(
 
 @router.get("/holdings", response_model=list[MFHoldingResponse])
 def list_holdings(owner: str | None = None, account_id: int | None = None):
-    from finance_tracker.models.fund_metadata import FundMetadata
 
     with get_session() as session:
         stmt = select(MFHolding)
@@ -155,15 +160,9 @@ def list_holdings(owner: str | None = None, account_id: int | None = None):
             stmt.order_by(MFHolding.scheme_name)
         ).scalars().all()
 
-        fetcher = NAVFetcher()
-        latest_navs = fetcher.get_latest_navs(session)
-
-        # Category lookup from fund_metadata (keyed by Kuvera scheme name)
-        meta_rows = session.execute(select(FundMetadata)).scalars().all()
-        category_by_name = {
-            m.kuvera_scheme_name.lower().strip(): m.scheme_category
-            for m in meta_rows
-        }
+        # Same NAV and category lookups as the MF Analysis page and the advisor
+        navs = FundNavResolver(session).resolve({h.scheme_name for h in holdings})
+        categories = FundCategoryResolver(session)
 
         all_txns = session.execute(
             select(MFTransaction).order_by(MFTransaction.txn_date)
@@ -180,13 +179,9 @@ def list_holdings(owner: str | None = None, account_id: int | None = None):
         for h in holdings:
             invested = float(h.invested_amount or 0)
 
-            nav_match = latest_navs.get(h.scheme_name.lower().strip())
-            if nav_match:
-                current_nav = float(nav_match[0])
-                current_value = float(h.units) * current_nav
-            else:
-                current_nav = float(h.avg_nav)
-                current_value = float(h.units) * current_nav
+            quote = navs.get(h.scheme_name)
+            current_nav = quote.nav if quote else float(h.avg_nav)
+            current_value = float(h.units) * current_nav
 
             pnl = current_value - invested
             pnl_pct = (pnl / invested * 100) if invested > 0 else 0
@@ -215,10 +210,10 @@ def list_holdings(owner: str | None = None, account_id: int | None = None):
                 pnl_pct=pnl_pct,
                 xirr=xirr_value,
                 last_updated=h.last_updated,
-                sub_category=_classify_fund(
-                    category_by_name.get(h.scheme_name.lower().strip()),
-                    h.scheme_name,
-                ),
+                sub_category=categories.resolve(h.scheme_name).sub_category,
+                current_nav=current_nav,
+                nav_date=quote.date if quote else None,
+                nav_source=quote.source if quote else NavSource.COST,
             ))
         return result
 
@@ -319,18 +314,26 @@ def get_investment_summary():
         return result
     
 class NAVFetchSummary(BaseModel):
-    fetched:         int
-    matched:         int
-    already_current: int
-    errors:          list[str]
+    fetched:           int
+    matched:           int
+    already_current:   int
+    errors:            list[str]
+    # Verified AMFI NAVs (what the Mutual Funds, MF Analysis and advisor pages show)
+    funds_refreshed:   int = 0
+    funds_not_matched: list[str] = []
+    seconds:           float = 0.0
 
 
 @router.post("/nav/refresh", response_model=NAVFetchSummary)
 def refresh_nav():
+    """Refresh the verified AMFI NAVs used everywhere (about a minute), then the
+    older NAV table kept as a last fallback."""
+    funds = MarketDataService().refresh(funds_only=True)
     with get_session() as session:
-        fetcher = NAVFetcher()
-        summary = fetcher.fetch_and_store(session)
-        return NAVFetchSummary(**summary)
+        summary = NAVFetcher().fetch_and_store(session)
+    return NAVFetchSummary(**summary, funds_refreshed=funds.funds_verified,
+                           funds_not_matched=funds.funds_unmatched + funds.errors,
+                           seconds=funds.seconds)
 
 
 @router.get("/nav/latest", response_model=dict)
