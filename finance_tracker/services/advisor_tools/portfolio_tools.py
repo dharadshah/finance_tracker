@@ -14,6 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from finance_tracker.constants.advisor_tools import (
+    GET_CATEGORY_TARGETS_DESCRIPTION,
+    GET_CATEGORY_TARGETS_SCHEMA,
     GET_HOLDINGS_DESCRIPTION,
     GET_HOLDINGS_SCHEMA,
     GET_TARGETS_DESCRIPTION,
@@ -25,12 +27,14 @@ from finance_tracker.constants.advisor_tools import (
     ToolMessages,
     ToolName,
 )
-from finance_tracker.constants.allocation import NO_CATEGORY_TARGETS
+from finance_tracker.constants.allocation import CATEGORY_TARGETS_POINTER
+from finance_tracker.constants.category_targets import CategoryTargetMessages
 from finance_tracker.constants.fund_categories import FUND_CATEGORIES, AssetClass
 from finance_tracker.database import get_session
 from finance_tracker.models.user_profile import UserProfile
 from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
 from finance_tracker.services.allocation_targets import target_allocation
+from finance_tracker.services.category_targets import compare_with_targets, load_category_targets
 from finance_tracker.services.fund_categories import asset_class_for
 from finance_tracker.services.portfolio_holdings import HoldingRow, PortfolioHoldingsReader
 
@@ -179,6 +183,23 @@ class GetAllocationTargetsTool(_PortfolioTool):
                 }
                 for c in classes
             ],
-            "category_targets": None,
-            "note": NO_CATEGORY_TARGETS,
+            "note": CATEGORY_TARGETS_POINTER,
         }
+
+
+class GetCategoryTargetsTool(_PortfolioTool):
+    name = ToolName.GET_CATEGORY_TARGETS
+    description = GET_CATEGORY_TARGETS_DESCRIPTION
+    input_schema = GET_CATEGORY_TARGETS_SCHEMA
+
+    def run(self, args: dict) -> dict:
+        owner = _owner(args)
+        if not owner:
+            raise ToolError(CategoryTargetMessages.NONE_SET.format(owner="this owner"))
+        with self._session_factory() as session:
+            targets = load_category_targets(session, owner)
+            rows = self._holdings(session, owner)
+        result = compare_with_targets(owner, rows, targets).as_dict()
+        if not targets:
+            result["note"] = CategoryTargetMessages.NONE_SET.format(owner=owner)
+        return result

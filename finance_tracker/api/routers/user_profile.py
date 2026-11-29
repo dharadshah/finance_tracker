@@ -9,6 +9,13 @@ from pydantic import BaseModel
 
 from finance_tracker.database import get_session
 from finance_tracker.models.user_profile import UserProfile
+from finance_tracker.services.category_targets import (
+    CategoryTargetError,
+    compare_with_targets,
+    load_category_targets,
+    save_category_targets,
+)
+from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
 from sqlalchemy import select
 
 router = APIRouter(prefix="/api/profile", tags=["user_profile"])
@@ -170,3 +177,30 @@ def get_profile(owner: str):
             notes=profile.notes,
             derived_targets=derived,
         )
+
+# ------------------------------------------------------------------
+# Category targets inside Indian equity (Large / Mid / Small Cap ...)
+# ------------------------------------------------------------------
+
+class CategoryTargetsRequest(BaseModel):
+    targets: dict[str, float]       # bucket -> % of Indian equity; must add up to 100
+
+
+@router.get("/{owner}/category-targets")
+def get_category_targets(owner: str):
+    """Target and current share of Indian equity per bucket, with the gap in % and rupees."""
+    with get_session() as session:
+        targets = load_category_targets(session, owner)
+        holdings = PortfolioHoldingsReader(session).load(owner)
+    return compare_with_targets(owner, holdings, targets).as_dict()
+
+
+@router.put("/{owner}/category-targets")
+def put_category_targets(owner: str, req: CategoryTargetsRequest):
+    """Save the owner's category targets (all five buckets, adding up to 100)."""
+    try:
+        with get_session() as session:
+            save_category_targets(session, owner, req.targets)
+    except CategoryTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_category_targets(owner)

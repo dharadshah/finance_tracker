@@ -41,6 +41,7 @@ class ToolName:
     GET_HOLDINGS       = "get_holdings"
     LIST_CATEGORIES    = "list_fund_categories"
     GET_TARGETS        = "get_allocation_targets"
+    GET_CATEGORY_TARGETS = "get_category_targets"
 
 
 # Tools that change data are offered to the model only when the user's latest
@@ -117,8 +118,23 @@ GET_TARGETS_DESCRIPTION = (
     "The owner's target allocation per asset class (Equity, Debt, Gold, International, Other), "
     "where the targets come from (set in the risk profile, or worked out from age and risk "
     "tolerance), the risk profile itself, and current allocation against each target with the "
-    "gap in percent and rupees (gap positive = overweight). There are no per-category targets."
+    "gap in percent and rupees (gap positive = overweight). For targets by category inside "
+    "Indian equity (Large, Mid, Small Cap ...) call get_category_targets."
 )
+GET_CATEGORY_TARGETS_DESCRIPTION = (
+    "The owner's targets inside Indian equity for five buckets: Small Cap, Mid Cap, Large Cap, "
+    "Flexi Cap/ELSS/Focused, and Sectoral/Thematic, each as a share of the Indian equity part "
+    "of the portfolio. Returns target, current share, gap in percent and rupees (gap positive = "
+    "overweight) and the funds in each bucket. Multi Cap funds count a third each toward large, "
+    "mid and small; Large & Mid Cap half each toward large and mid. Use with "
+    "get_allocation_targets, which covers the split between equity, debt, gold and international."
+)
+GET_CATEGORY_TARGETS_SCHEMA = {
+    "type": "object",
+    "properties": {"owner": {"type": "string", "description": "Owner name, e.g. 'Dhara'."}},
+    "required": ["owner"],
+}
+
 GET_TARGETS_SCHEMA = {
     "type": "object",
     "properties": {"owner": {"type": "string", "description": "Owner name, e.g. 'Dhara'."}},

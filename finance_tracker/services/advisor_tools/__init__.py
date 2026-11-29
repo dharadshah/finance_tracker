@@ -6,6 +6,7 @@ from finance_tracker.services.advisor_tools.fund_category import SetFundCategory
 from finance_tracker.services.advisor_tools.nav_refresh import RefreshFundNavsTool
 from finance_tracker.services.advisor_tools.portfolio_tools import (
     GetAllocationTargetsTool,
+    GetCategoryTargetsTool,
     GetHoldingsTool,
     ListFundCategoriesTool,
 )
@@ -15,6 +16,7 @@ def mf_advisor_tools() -> ToolRegistry:
     """Every tool of the mutual fund advisor. Use .for_message() per question."""
     return ToolRegistry([
         GetHoldingsTool(), FindFundHoldingsTool(), ListFundCategoriesTool(), GetAllocationTargetsTool(),
+        GetCategoryTargetsTool(),
         SetFundCategoryTool(), RefreshFundNavsTool(),
     ])
 
@@ -22,6 +24,6 @@ def mf_advisor_tools() -> ToolRegistry:
 __all__ = [
     "AdvisorTool", "ToolError", "ToolRegistry", "ToolResult",
     "FindFundHoldingsTool", "SetFundCategoryTool", "RefreshFundNavsTool",
-    "GetHoldingsTool", "ListFundCategoriesTool", "GetAllocationTargetsTool",
+    "GetHoldingsTool", "ListFundCategoriesTool", "GetAllocationTargetsTool", "GetCategoryTargetsTool",
     "match_schemes", "mf_advisor_tools",
 ]

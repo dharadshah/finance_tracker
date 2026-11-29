@@ -22,7 +22,7 @@ class TargetSource:
     NONE    = "no risk profile saved, so there are no targets"
 
 
-NO_CATEGORY_TARGETS = (
-    "Targets exist per asset class only (Equity, Debt, Gold, International, Other). "
-    "No per-category targets (Small Cap, Flexi Cap ...) are stored."
+CATEGORY_TARGETS_POINTER = (
+    "These targets are per asset class. Targets by category inside Indian equity "
+    "(Small, Mid, Large Cap, Flexi/ELSS/Focused, Sectoral) come from get_category_targets."
 )

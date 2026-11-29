@@ -28,3 +28,26 @@ export const MF_TAB_TEXT = {
   NAV_STALE: 'use an older NAV (not matched to an AMFI scheme)',
   NAV_AT_COST: 'have no NAV and are shown at cost',
 }
+
+export const CATEGORY_TARGET_TEXT = {
+  TITLE: 'Category targets inside Indian equity',
+  LOADING: 'Loading category targets...',
+  BUCKET: 'Bucket',
+  TARGET: 'Target',
+  CURRENT: 'Current',
+  GAP: 'Gap',
+  GAP_VALUE: 'Gap value',
+  TOTAL: 'Total',
+  SAVE: 'Save targets',
+  SAVING: 'Saving...',
+  SAVED: 'Targets saved.',
+  NONE_SET: 'No category targets saved yet. Enter them below and save.',
+  LOAD_FAILED: 'Could not load category targets. Restart the backend (poetry run python main.py) so it creates the category targets table, then reload this tab.',
+  SAVE_FAILED: 'Could not save the targets.',
+  MUST_ADD_UP: 'Targets must add up to 100%.',
+  EQUITY_VALUE: 'Indian equity',
+  OF_PORTFOLIO: 'of the portfolio',
+}
+
+// The saved total may differ from 100 by this much
+export const CATEGORY_TARGET_TOLERANCE = 0.5

@@ -186,7 +186,11 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   - Investment Tracker: monthly investments (MF buys above Rs 10,000 plus alternative
     investments) against redemptions. The old `/mf-investment` link opens this tab.
   - Tax: capital gains tax for the financial year and the tax position by fund.
-  - Target: asset allocation against the risk profile targets.
+  - Target: asset allocation against the risk profile targets, and category targets
+    inside Indian equity (Small, Mid, Large Cap, Flexi/ELSS/Focused, Sectoral) with the
+    current share, gap and an editor. Multi Cap funds count a third each toward large, mid
+    and small; Large & Mid Cap half each. API: `GET` / `PUT /api/profile/{owner}/category-targets`.
+    Seed the agreed targets with `poetry run python scripts/seed_category_targets.py`.
 - **NAV refresh** (Refresh NAV button): updates the verified AMFI NAVs that the Mutual
   Funds, MF Analysis and advisor pages all use (about a minute), then the older NAV table.
 - **Fund metadata**: AMFI code, fund house, category and asset class from mfapi.in.
@@ -207,6 +211,8 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   change (checked in code, not left to the AI): `set_fund_category` ("set Kotak Small Cap
   to Small Cap"; "Automatic" removes your choice) and `refresh_fund_navs` ("refresh the
   NAVs", funds only, about a minute). Each answer lists the tools it used.
+  Portfolio-wide read tools: `get_holdings`, `list_fund_categories`,
+  `get_allocation_targets` (asset classes) and `get_category_targets` (inside equity).
   New tools go in `finance_tracker/services/advisor_tools/`.
 - **One category and NAV for each fund everywhere**: the MF Analysis page, the advisor
   summary and the tools use the same lookups. Category: your choice, then the AMFI

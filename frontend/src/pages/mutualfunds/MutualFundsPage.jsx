@@ -5,6 +5,7 @@ import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
 import { useAdvisorSnapshot } from '../../hooks/useAdvisorSnapshot'
 import MFInvestmentTracker from '../../components/mutualfunds/MFInvestmentTracker'
+import CategoryTargetsSection from '../../components/mutualfunds/CategoryTargetsSection'
 import { fmtDate } from '../../utils/mfFormat'
 import {
   AllocationSection, CapitalGainsSection, TaxPositionSection,
@@ -471,10 +472,11 @@ export default function MutualFundsPage() {
               <TaxPositionSection snap={snapshot.snap} />
             </>
           )}
-          {snapshot.snap && activeTab === 'target' && (
+          {activeTab === 'target' && (
             <>
               <p className="text-xs text-gray-500">{T.TARGET_NOTE}</p>
-              <AllocationSection snap={snapshot.snap} />
+              {snapshot.snap && <AllocationSection snap={snapshot.snap} />}
+              <CategoryTargetsSection key={owner} owner={owner} />
             </>
           )}
         </div>

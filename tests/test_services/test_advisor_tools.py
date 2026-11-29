@@ -8,11 +8,13 @@ from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
 from finance_tracker.config import settings
 from finance_tracker.database import Base
 from finance_tracker.models import Account
+from finance_tracker.models.category_target import CategoryTarget  # noqa: F401  (registers the table)
 from finance_tracker.models.investment import MFHolding, MFNavHistory, MFTransaction
 from finance_tracker.models.market_data import MarketPriceHistory, MarketSeries
 from finance_tracker.models.user_profile import UserProfile
@@ -27,7 +29,8 @@ TODAY = date(2026, 11, 28)
 
 @pytest.fixture
 def session_factory():
-    engine = create_engine("sqlite:///:memory:")
+    # one shared in-memory database, also for API tests that run in another thread
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     with Session() as s:
@@ -287,7 +290,8 @@ def test_set_fund_category_rejects_unclear_requests(session_factory):
 
 # -- data-changing tools are offered only when asked --------------------------------
 
-READ_TOOLS = {"get_holdings", "find_fund_holdings", "list_fund_categories", "get_allocation_targets"}
+READ_TOOLS = {"get_holdings", "find_fund_holdings", "list_fund_categories", "get_allocation_targets",
+              "get_category_targets"}
 
 
 @pytest.mark.parametrize("message, extra", [
@@ -385,6 +389,95 @@ def test_get_allocation_targets_explains_where_targets_come_from(session_factory
     assert (rows["Equity"]["target_pct"], rows["International"]["target_pct"],
             rows["Debt"]["target_pct"], rows["Gold"]["target_pct"]) == (61, 11, 21, 7)
     assert rows["Equity"]["current_pct"] == 100 and rows["Equity"]["gap_pct"] == 39
-    assert data["category_targets"] is None and "per asset class only" in data["note"]
+    assert "get_category_targets" in data["note"]
     assert ToolRegistry([GetAllocationTargetsTool(session_factory)]).execute(
         "get_allocation_targets", {"owner": "Yashvi"}).is_error
+
+
+# -- category targets inside Indian equity -------------------------------------------
+
+def _row(name, category, value, asset_class="Equity"):
+    from finance_tracker.services.portfolio_holdings import HoldingRow
+    return HoldingRow(owner="Dhara", portfolio="Kuvera Portfolio", platform="Kuvera", folio="F", scheme_name=name,
+                      category=category, asset_class=asset_class, category_source="AMFI category", units=1,
+                      average_nav=1, invested=value, latest_nav=value, nav_date=None, nav_source="AMFI",
+                      current_value=value, gain=0, gain_pct=0, last_updated=None)
+
+
+def test_category_shares_look_through_mixed_funds():
+    from finance_tracker.services.category_targets import compare_with_targets
+    rows = [_row("Quant Small", "Small Cap", 300), _row("Quant Multi", "Multi Cap", 300),
+            _row("Sundaram L&M", "Large & Mid Cap", 200), _row("HDFC Defence", "Sectoral / Thematic", 100),
+            _row("Parag Flexi", "Flexi Cap", 100), _row("PGIM Global", "International", 50, "International")]
+    out = compare_with_targets("Dhara", rows, {"Small Cap": 25, "Mid Cap": 25, "Large Cap": 15,
+                                               "Flexi Cap, ELSS, Focused": 15, "Sectoral / Thematic": 20}).as_dict()
+    b = {x["bucket"]: x for x in out["buckets"]}
+    assert out["indian_equity_value"] == 1000 and out["outside_buckets"] == {"International": 50}
+    assert b["Small Cap"]["current_pct"] == 40          # 300 + a third of 300
+    assert b["Mid Cap"]["current_pct"] == 20            # 100 + 100
+    assert b["Large Cap"]["current_pct"] == 20
+    assert b["Small Cap"]["gap_pct"] == 15 and b["Small Cap"]["gap_value"] == 150
+    assert "Quant Multi (33%)" in b["Small Cap"]["funds"]
+
+
+def test_category_targets_must_cover_buckets_and_add_up(session_factory):
+    from finance_tracker.services.category_targets import (
+        CategoryTargetError, load_category_targets, save_category_targets)
+    with session_factory() as s:
+        with pytest.raises(CategoryTargetError, match="add up to 100"):
+            save_category_targets(s, "Dhara", {"Small Cap": 50, "Mid Cap": 20})
+        with pytest.raises(CategoryTargetError, match="Unknown bucket"):
+            save_category_targets(s, "Dhara", {"Micro Cap": 100})
+        save_category_targets(s, "Dhara", {"Small Cap": 25, "Mid Cap": 25, "Large Cap": 15,
+                                           "Flexi Cap, ELSS, Focused": 15, "Sectoral / Thematic": 20})
+    with session_factory() as s:
+        assert load_category_targets(s, "Dhara")["Sectoral / Thematic"] == 20
+        save_category_targets(s, "Dhara", {"Small Cap": 20, "Mid Cap": 20, "Large Cap": 25,
+                                           "Flexi Cap, ELSS, Focused": 25, "Sectoral / Thematic": 10})
+    with session_factory() as s:
+        assert load_category_targets(s, "Dhara")["Large Cap"] == 25
+
+
+def test_get_category_targets_tool(session_factory):
+    from finance_tracker.services.advisor_tools import GetCategoryTargetsTool
+    from finance_tracker.services.category_targets import save_category_targets
+    tool = GetCategoryTargetsTool(session_factory, today=lambda: TODAY)
+    empty = tool.run({"owner": "Dhara"})
+    assert empty["targets_set"] is False and "No category targets" in empty["note"]
+    with session_factory() as s:
+        save_category_targets(s, "Dhara", {"Small Cap": 25, "Mid Cap": 25, "Large Cap": 15,
+                                           "Flexi Cap, ELSS, Focused": 15, "Sectoral / Thematic": 20})
+    data = tool.run({"owner": "Dhara"})
+    b = {x["bucket"]: x for x in data["buckets"]}
+    assert data["targets_set"] and b["Small Cap"]["target_pct"] == 25
+    assert sum(x["current_pct"] for x in data["buckets"]) == pytest.approx(100)
+
+
+def test_category_targets_api(session_factory, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import user_profile
+    monkeypatch.setattr(user_profile, "get_session", session_factory)
+    app = FastAPI()
+    app.include_router(user_profile.router)
+    c = TestClient(app)
+    bad = c.put("/api/profile/Dhara/category-targets", json={"targets": {"Small Cap": 90}})
+    assert bad.status_code == 400 and "add up to 100" in bad.json()["detail"]
+    ok = c.put("/api/profile/Dhara/category-targets", json={"targets": {
+        "Small Cap": 25, "Mid Cap": 25, "Large Cap": 15, "Flexi Cap, ELSS, Focused": 15, "Sectoral / Thematic": 20}})
+    assert ok.status_code == 200 and ok.json()["targets_set"]
+    got = c.get("/api/profile/Dhara/category-targets").json()
+    assert [b["bucket"] for b in got["buckets"]][:2] == ["Small Cap", "Mid Cap"]
+
+
+def test_agreed_category_targets_are_seeded_once(session_factory):
+    from finance_tracker.services.category_targets import (
+        load_category_targets, save_category_targets, seed_category_targets)
+    with session_factory() as s:
+        assert seed_category_targets(s)["Dhara"]["Small Cap"] == 25
+    with session_factory() as s:
+        save_category_targets(s, "Dhara", {"Small Cap": 20, "Mid Cap": 20, "Large Cap": 20,
+                                           "Flexi Cap, ELSS, Focused": 20, "Sectoral / Thematic": 20})
+    with session_factory() as s:
+        assert seed_category_targets(s)["Dhara"] is None            # user's own targets kept
+        assert load_category_targets(s, "Dhara")["Small Cap"] == 20
