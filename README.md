@@ -192,7 +192,14 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
     and small; Large & Mid Cap half each. API: `GET` / `PUT /api/profile/{owner}/category-targets`.
     Seed the agreed targets with `poetry run python scripts/seed_category_targets.py`.
 - **NAV refresh** (Refresh NAV button): updates the verified AMFI NAVs that the Mutual
-  Funds, MF Analysis and advisor pages all use (about a minute), then the older NAV table.
+  Funds, MF Analysis and advisor pages all use, and the Nifty 50 benchmark (about a minute),
+  then the older NAV table. It also saves each fund's NAV on 31 Jan 2018 for grandfathering.
+  A fund that will not match AMFI automatically can be pinned in `SCHEME_CODE_OVERRIDES`
+  (`constants/portfolio_analysis.py`); the two Motilal Oswal funds are pinned there.
+- **Capital gains rules**: tax class comes from the shared category lookup (funds whose name
+  shows they invest abroad are International and taxed as non-equity). Equity units bought
+  before 1 Feb 2018 use grandfathered cost: higher of actual cost and the lower of the
+  31 Jan 2018 NAV and the sale value.
 - **Fund metadata**: AMFI code, fund house, category and asset class from mfapi.in.
 - **Rebalance** (agent): Run Analysis starts a tool-calling agent (Anthropic only) that
   1. reads the targets (`get_allocation_targets`, `get_category_targets`),

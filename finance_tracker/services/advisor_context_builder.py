@@ -154,7 +154,9 @@ class AdvisorContextBuilder:
                         f"{p.next_long_term_date:%d %b %Y}"
                     )
                 if p.grandfathered_units > 0:
-                    line += f" | {p.grandfathered_units:,.3f} units bought before Feb 2018 (grandfathered)"
+                    line += (f" | {p.grandfathered_units:,.3f} units bought before Feb 2018, "
+                             + ("grandfathered cost applied" if p.grandfathering_applied
+                                else "grandfathered cost NOT applied, gain overstated"))
             if abs(h.current_nav - h.avg_nav) < 1e-9:
                 line += " | NAV not refreshed, value shown at cost"
             elif h.avg_nav > 0 and h.current_nav / h.avg_nav > SUSPECT_NAV_RATIO:
@@ -213,7 +215,7 @@ class AdvisorContextBuilder:
             g["units"] += r.units
             g["proceeds"] += r.proceeds
             g["gain"] += r.gain
-            g["grandfathered"] = g["grandfathered"] or r.grandfathered
+            g["grandfathered"] = g["grandfathered"] or (r.grandfathered and not r.grandfathering_applied)
         lines = [f"SALES IN {tax.financial_year}"]
         for (sell_date, scheme, gain_type), g in sorted(grouped.items())[:CONTEXT_REALISED_LIMIT]:
             lines.append(
@@ -246,8 +248,12 @@ class AdvisorContextBuilder:
     def _caveats_section(a: PortfolioAnalysis, tax: PortfolioTaxSummary) -> str:
         notes = [
             "Switch transactions in Kuvera are not captured separately, so invested amounts can be slightly off.",
-            "Grandfathered cost for pre-Feb 2018 equity units is not applied; their gains are overstated.",
         ]
+        if any(p.grandfathering_missing for p in tax.positions):
+            notes.append(AdvisorMessages.GRANDFATHERING_MISSING.format(names="; ".join(sorted(
+                {p.scheme_name for p in tax.positions if p.grandfathering_missing}))))
+        elif any(p.grandfathering_applied for p in tax.positions):
+            notes.append(AdvisorMessages.GRANDFATHERING_APPLIED)
         inferred = sorted({p.scheme_name for p in tax.positions if p.tax_class_assumed})
         if inferred:
             notes.append(AdvisorMessages.TAX_CLASS_INFERRED.format(names="; ".join(inferred)))

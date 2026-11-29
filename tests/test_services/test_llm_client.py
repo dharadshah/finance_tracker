@@ -214,7 +214,7 @@ def test_rebalance_agent_gets_its_tools_and_the_step_order():
             "get_tax_position", "get_fund_performance"} <= set(seen["tools"])
     assert "set_fund_category" not in seen["tools"]
     s = seen["system"]
-    assert "Today is 2026-11-29" in s and "more than 1 day(s)" in s
+    assert "Today is 2026-11-29" in s and "navs_current" in s
     assert s.index("get_allocation_targets") < s.index("get_holdings") < s.index("refresh_fund_navs") \
         < s.index("get_tax_position") < s.index("get_fund_performance")
     assert "{" in s and "{{" not in s                      # JSON schema rendered with single braces

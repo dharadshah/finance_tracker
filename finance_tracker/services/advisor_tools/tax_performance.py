@@ -104,8 +104,9 @@ class GetTaxPositionTool(AdvisorTool):
                 "equity_ltcg_exemption_per_year": LTCG_ANNUAL_EXEMPTION,
                 "non_equity_ltcg_rate_pct": NON_EQUITY_LTCG_RATE * 100,
                 "slab_rate_assumed_pct": ASSUMED_SLAB_RATE * 100,
-                "note": "Before cess and surcharge. Grandfathered cost for units bought before "
-                        "1 Feb 2018 is not applied, so their gains are overstated.",
+                "note": "Before cess and surcharge. Equity units bought before 1 Feb 2018 use "
+                        "grandfathered cost (NAV on 31 Jan 2018 where higher) when that NAV is "
+                        "saved; see grandfathering_applied per fund.",
             },
             "realised_this_fy": _buckets(tax.realised),
             "tax_on_realised_this_fy": _tax(tax.realised_tax),
@@ -135,6 +136,8 @@ class GetTaxPositionTool(AdvisorTool):
                     "next_long_term_date": p.next_long_term_date.isoformat() if p.next_long_term_date else None,
                     "next_long_term_units": _r(p.next_long_term_units, 4),
                     "grandfathered_units": _r(p.grandfathered_units, 4),
+                    "grandfathering_applied": p.grandfathering_applied,
+                    "grandfathering_missing": p.grandfathering_missing,
                 }
                 for p in sorted(tax.positions, key=lambda p: p.current_value, reverse=True)
             ],

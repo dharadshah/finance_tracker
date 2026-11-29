@@ -5,10 +5,12 @@ advisor tools all use it, so they always agree.
 
 Order, strongest first:
 1. A category the user set (fund_category_overrides).
-2. The AMFI category of the matched scheme (market_series, filled by the
+2. International, when the fund name shows it invests abroad (US Equity,
+   Nasdaq, Global ...), even if AMFI files it as Sectoral/Thematic.
+3. The AMFI category of the matched scheme (market_series, filled by the
    market data refresh).
-3. The category in fund_metadata (older MFAPI enrichment, filled for some funds).
-4. A guess from the fund name.
+4. The category in fund_metadata (older MFAPI enrichment, filled for some funds).
+5. A guess from the fund name.
 """
 
 from dataclasses import dataclass
@@ -20,6 +22,7 @@ from sqlalchemy.orm import Session
 from finance_tracker.constants.fund_categories import (
     ASSET_CLASS_BY_CATEGORY,
     ASSET_CLASS_KEYWORDS,
+    INTERNATIONAL_NAME_MARKERS,
     UNKNOWN_CATEGORY,
     AssetClass,
     CategorySource,
@@ -70,6 +73,8 @@ class FundCategoryResolver:
             return FundCategory(override.sub_category, override.asset_class, CategorySource.USER,
                                 self._amfi.get(key))
         amfi = self._amfi.get(key)
+        if any(marker in key for marker in INTERNATIONAL_NAME_MARKERS):
+            return FundCategory(AssetClass.INTERNATIONAL, AssetClass.INTERNATIONAL, CategorySource.ABROAD, amfi)
         if amfi:
             label = classify_fund(amfi, scheme_name)
             return FundCategory(label, asset_class_for(label, amfi), CategorySource.AMFI, amfi)

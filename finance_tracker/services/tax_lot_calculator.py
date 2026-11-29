@@ -38,6 +38,9 @@ from finance_tracker.constants.tax_rules import (
 )
 from finance_tracker.database import get_session
 from finance_tracker.models.fund_metadata import FundMetadata
+from finance_tracker.constants.fund_categories import CategorySource
+from finance_tracker.services.fund_categories import FundCategoryResolver
+from finance_tracker.services.grandfathering import grandfathered_cost, load_grandfathered_navs
 from finance_tracker.models.investment import MFTransaction
 from finance_tracker.services.mf_import_service import MFImportService
 from finance_tracker.utils.dates import add_months, financial_year_label, financial_year_start
@@ -71,7 +74,8 @@ class RealisedGain:
     gain:         float
     gain_type:    str
     tax_class:    str
-    grandfathered: bool = False
+    grandfathered: bool = False            # units bought before 1 Feb 2018
+    grandfathering_applied: bool = False   # cost raised to the 31 Jan 2018 NAV where higher
 
 
 @dataclass
@@ -91,6 +95,8 @@ class HoldingTaxPosition:
     slab_units:           float = 0.0
     slab_gain:            float = 0.0
     grandfathered_units:  float = 0.0
+    grandfathering_applied: bool = False   # 31 Jan 2018 NAV known and used for those units
+    grandfathering_missing: bool = False   # pre-2018 units but no 31 Jan 2018 NAV saved
     next_long_term_date:  date | None = None
     next_long_term_units: float = 0.0
     lots:                 list[TaxLot] = field(default_factory=list)
@@ -157,12 +163,12 @@ class TaxLotCalculator:
         fy_start = financial_year_start(as_of)
         warnings: list[str] = []
 
-        txns, tax_class_by_name = self._load(warnings)
-        lots_by_key, realised = self._replay(txns, tax_class_by_name, fy_start, warnings)
+        txns, tax_class_by_name, fmv = self._load(warnings)
+        lots_by_key, realised = self._replay(txns, tax_class_by_name, fy_start, warnings, fmv)
 
         positions = [
             self._build_position(key, lots_by_key.get(key, deque()), nav,
-                                 tax_class_by_name, as_of)
+                                 tax_class_by_name, as_of, fmv)
             for key, nav in nav_by_holding.items()
         ]
 
@@ -191,7 +197,8 @@ class TaxLotCalculator:
     # Loading
     # ------------------------------------------------------------------
 
-    def _load(self, warnings: list[str]) -> tuple[list[dict], dict[str, tuple[str, bool]]]:
+    def _load(self, warnings: list[str]) -> tuple[list[dict], dict[str, str], dict[str, float]]:
+        """Transactions, tax class by scheme name, and the 31 Jan 2018 NAV by scheme name."""
         with get_session() as session:
             rows = session.execute(
                 select(MFTransaction).order_by(MFTransaction.txn_date, MFTransaction.id)
@@ -216,7 +223,16 @@ class TaxLotCalculator:
                 for m in metas
                 if m.asset_class in TAX_CLASS_BY_ASSET_CLASS
             }
-        return txns, tax_class_by_name
+            # The shared category lookup (your choice, fund name abroad, AMFI category) is
+            # more complete than fund_metadata; a name guess there is left to the keywords below.
+            categories = FundCategoryResolver(session)
+            for name in {t["scheme"] for t in txns}:
+                cat = categories.resolve(name)
+                tax_class = TAX_CLASS_BY_ASSET_CLASS.get(cat.asset_class)
+                if tax_class and cat.source != CategorySource.NAME:
+                    tax_class_by_name[name.lower().strip()] = tax_class
+            fmv = load_grandfathered_navs(session)
+        return txns, tax_class_by_name, fmv
 
     @staticmethod
     def _lookup_tax_class(scheme: str, table: dict[str, str]) -> tuple[str, bool]:
@@ -242,6 +258,7 @@ class TaxLotCalculator:
         tax_class_by_name: dict,
         fy_start: date,
         warnings: list[str],
+        fmv: dict[str, float] | None = None,
     ) -> tuple[dict[HoldingKey, deque], list[RealisedGain]]:
         lots_by_key: dict[HoldingKey, deque] = {}
         # Keys known from buys, so NJ outflows can be matched like the rebuild does
@@ -278,21 +295,24 @@ class TaxLotCalculator:
                 continue
 
             tax_class, _ = self._lookup_tax_class(key[1], tax_class_by_name)
+            fmv_nav = (fmv or {}).get(key[1].lower().strip())
             sold_units = sum(units for _, units, _ in consumed)
             for buy_date, units, cost in consumed:
                 share = proceeds * (units / sold_units) if sold_units else 0.0
+                pre_2018 = tax_class == TaxClass.EQUITY and buy_date < GRANDFATHERING_CUTOFF
+                tax_cost = grandfathered_cost(units, cost, fmv_nav, share) if pre_2018 and fmv_nav else cost
                 realised.append(RealisedGain(
                     scheme_name=key[1],
                     folio_number=key[0],
                     sell_date=t["date"],
                     units=units,
                     proceeds=share,
-                    cost=cost,
-                    gain=share - cost,
+                    cost=tax_cost,
+                    gain=share - tax_cost,
                     gain_type=self._gain_type(tax_class, buy_date, t["date"]),
                     tax_class=tax_class,
-                    grandfathered=(tax_class == TaxClass.EQUITY
-                                   and buy_date < GRANDFATHERING_CUTOFF),
+                    grandfathered=pre_2018,
+                    grandfathering_applied=bool(pre_2018 and fmv_nav),
                 ))
 
         return lots_by_key, realised
@@ -340,6 +360,7 @@ class TaxLotCalculator:
         current_nav: float,
         tax_class_by_name: dict,
         as_of: date,
+        fmv: dict[str, float] | None = None,
     ) -> HoldingTaxPosition:
         tax_class, assumed = self._lookup_tax_class(key[1], tax_class_by_name)
         pos = HoldingTaxPosition(
@@ -351,10 +372,18 @@ class TaxLotCalculator:
             lots=list(lots),
         )
         months = LONG_TERM_MONTHS[tax_class]
+        fmv_nav = (fmv or {}).get(key[1].lower().strip())
 
         for lot in lots:
             value = lot.units * current_nav
-            gain = value - lot.cost
+            tax_cost = lot.cost
+            if tax_class == TaxClass.EQUITY and lot.buy_date < GRANDFATHERING_CUTOFF:
+                if fmv_nav:
+                    tax_cost = grandfathered_cost(lot.units, lot.cost, fmv_nav, value)
+                    pos.grandfathering_applied = True
+                else:
+                    pos.grandfathering_missing = True
+            gain = value - tax_cost
             pos.units += lot.units
             pos.cost += lot.cost
             pos.current_value += value

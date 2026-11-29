@@ -19,7 +19,6 @@ from finance_tracker.constants.llm import ANTHROPIC_SUMMARIZED_THINKING
 from finance_tracker.constants.rebalancing import (
     AGENT_MAX_TOOL_ROUNDS,
     ALLOCATION_ACTIONS,
-    NAV_MAX_AGE_DAYS,
     REBALANCE_AGENT_PROMPT,
     REBALANCE_AGENT_RULES,
     REBALANCE_AGENT_SCHEMA,
@@ -169,7 +168,7 @@ class RebalancingAgent:
             raise RebalanceError(RebalanceMessages.NO_TOOLS)
         tools = self._tools if self._tools is not None else rebalance_agent_tools()
         system = (REBALANCE_AGENT_PROMPT + REBALANCE_AGENT_SCHEMA + REBALANCE_AGENT_RULES).format(
-            owner=owner, today=self._today().isoformat(), max_age=NAV_MAX_AGE_DAYS, **tax_placeholders())
+            owner=owner, today=self._today().isoformat(), **tax_placeholders())
         task = [{"role": ChatRole.USER, "content": REBALANCE_AGENT_TASK.format(owner=owner)}]
 
         logger.info("Rebalance agent started (owner=%s)", owner)

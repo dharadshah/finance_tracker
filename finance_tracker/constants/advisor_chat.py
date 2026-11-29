@@ -47,8 +47,9 @@ CAPITAL_GAINS_RULES = (
     "LTCG taxed at {equity_ltcg}% on gains above Rs {exemption} per "
     "financial year (the exemption is shared across all equity LTCG in the year, "
     "not per fund). STCG taxed at {equity_stcg}%.\n"
-    "- Equity units bought before 1 Feb 2018 use grandfathered cost (higher of "
-    "actual cost and NAV on 31 Jan 2018), so the gains shown for them are overstated.\n"
+    "- Equity units bought before 1 Feb 2018 use grandfathered cost: the higher of "
+    "actual cost and the lower of (NAV on 31 Jan 2018, sale value). The data says per "
+    "fund whether this was applied; where it was not, those gains are overstated.\n"
     "- Debt funds bought on or after 1 Apr 2023: all gains at slab rate, no "
     "long-term benefit. Debt bought before 1 Apr 2023: long term after 24 months "
     "at {non_equity_ltcg}%, otherwise slab rate.\n"
@@ -160,3 +161,7 @@ class AdvisorMessages:
         "gain is not reliable."
     )
     TAX_CLASS_INFERRED = "Tax class inferred from the fund name (no fund metadata) for: {names}"
+    GRANDFATHERING_APPLIED = ("Pre-Feb 2018 equity units use grandfathered cost (NAV on 31 Jan 2018 "
+                              "where higher than the actual cost).")
+    GRANDFATHERING_MISSING = ("No 31 Jan 2018 NAV saved yet, so grandfathered cost is not applied and "
+                              "gains on pre-Feb 2018 units are overstated for: {names}. A NAV refresh saves it.")

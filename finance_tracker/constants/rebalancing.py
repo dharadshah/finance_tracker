@@ -29,11 +29,9 @@ class RebalanceMessages:
                  "Run the analysis again; if it keeps happening, raise REPORT_MAX_TOKENS in "
                  "constants/rebalancing.py.")
 
-# The agent may refresh NAVs when the newest AMFI NAV is older than this
-NAV_MAX_AGE_DAYS = 1
 AGENT_MAX_TOOL_ROUNDS = 12      # targets, holdings, refresh, holdings again, tax, performance, lookups
 
-# System prompt of the rebalance agent. Placeholders: owner, today, max_age, plus the
+# System prompt of the rebalance agent. Placeholders: owner, today, plus the
 # capital gains placeholders of CAPITAL_GAINS_RULES (constants/advisor_chat.py).
 REBALANCE_AGENT_PROMPT = (
     "You are a fee-only, SEBI-registered investment adviser in India preparing a rebalancing "
@@ -42,10 +40,11 @@ REBALANCE_AGENT_PROMPT = (
     "Work in this order, calling the tools yourself:\n"
     "1. Targets: call get_allocation_targets and get_category_targets for {owner}.\n"
     "2. Holdings: call get_holdings for {owner}.\n"
-    "3. NAVs: read nav_status.latest_amfi_nav_date from get_holdings. If it is more than "
-    "{max_age} day(s) before {today}, call refresh_fund_navs once, then call get_holdings again "
-    "and use the new numbers. Otherwise do not refresh. NAVs are not published on weekends and "
-    "market holidays, so after a refresh the date may still be a day or two old; do not refresh twice.\n"
+    "3. NAVs: read nav_status from get_holdings. If navs_current is false (the newest AMFI NAV, "
+    "latest_amfi_nav_date, is older than expected_latest_nav_date, the last weekday before "
+    "today), call refresh_fund_navs once, then call get_holdings again and use the new numbers. "
+    "Otherwise do not refresh. Never refresh twice; after a refresh a market holiday can still "
+    "leave the date a day behind.\n"
     "4. Tax: call get_tax_position for {owner}.\n"
     "5. Performance: call get_fund_performance for {owner}.\n"
     "6. Write the report. Use list_fund_categories or find_fund_holdings only if you need a detail.\n\n"

@@ -53,8 +53,12 @@ class Benchmark:
 # Tradebook symbol -> Yahoo ticker, when SYMBOL.NS / SYMBOL.BO doesn't work
 TICKER_OVERRIDES: dict[str, str] = {}
 
-# Kuvera scheme name -> AMFI scheme code, when the automatic match is wrong
-SCHEME_CODE_OVERRIDES: dict[str, int] = {}
+# Kuvera scheme name -> AMFI scheme code, when the automatic match is wrong or fails.
+# Codes taken from the fund house's scheme page (Direct Plan, Growth option).
+SCHEME_CODE_OVERRIDES: dict[str, int] = {
+    "Motilal Oswal Nasdaq 100 FoF Growth Direct Plan": 145552,
+    "Motilal Oswal Midcap Growth Direct Plan": 127042,
+}
 
 
 class MatchStatus:
@@ -69,6 +73,11 @@ class MatchStatus:
 MATCH_MIN_SCORE = 0.45
 MATCH_CANDIDATES = 6
 MATCH_NAV_TOLERANCE = 0.005       # candidate NAV must be within 0.5% of a NAV you transacted at
+# Units are often allotted at a later day's NAV (overseas fund of funds, late-day orders),
+# so the transacted NAV is compared with AMFI NAVs this many days either side of the date.
+MATCH_NAV_WINDOW_DAYS = 5
+# Short forms in Kuvera names, expanded before names are compared
+MATCH_NAME_EXPANSIONS = (("fof", "fund of fund"),)
 MATCH_STOP_WORDS = {
     "fund", "plan", "option", "the", "scheme", "of", "growth", "direct",
     "regular", "and", "gr", "dir", "reg", "g", "d", "r",

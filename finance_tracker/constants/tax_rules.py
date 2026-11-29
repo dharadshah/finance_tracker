@@ -80,9 +80,11 @@ LTCG_ANNUAL_EXEMPTION = 125000.0   # per financial year, equity LTCG only
 # whatever the holding period.
 DEBT_SLAB_ONLY_FROM = date(2023, 4, 1)
 
-# Equity units bought before this date get grandfathered cost
-# (higher of actual cost and NAV on 31 Jan 2018). Not computed here.
+# Equity units bought before this date get grandfathered cost (section 112A):
+# cost = higher of (actual cost, lower of (NAV on 31 Jan 2018, sale value)).
+# The 31 Jan 2018 NAV is saved per fund by the market data refresh.
 GRANDFATHERING_CUTOFF = date(2018, 2, 1)
+GRANDFATHERING_FMV_DATE = date(2018, 1, 31)
 
 ASSUMED_SLAB_RATE = 0.30
 

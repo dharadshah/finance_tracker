@@ -33,7 +33,9 @@ from finance_tracker.constants.portfolio_analysis import (
     HTTP_TIMEOUT_SECONDS,
     MATCH_CANDIDATES,
     MATCH_MIN_SCORE,
+    MATCH_NAME_EXPANSIONS,
     MATCH_NAV_TOLERANCE,
+    MATCH_NAV_WINDOW_DAYS,
     MATCH_PAYOUT_PATTERN,
     MATCH_STOP_WORDS,
     MFAPI_LIST_CACHE_HOURS,
@@ -52,6 +54,7 @@ from finance_tracker.constants.portfolio_analysis import (
 from finance_tracker.database import get_session
 from finance_tracker.models.investment import MFHolding, MFTransaction, StockHolding, StockTransaction
 from finance_tracker.models.market_data import MarketPriceHistory, MarketSeries, MarketSplitEvent
+from finance_tracker.services.grandfathering import save_grandfathered_nav
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +154,10 @@ class MfapiClient:
 
 def _core_tokens(name: str) -> list[str]:
     s = re.sub(r"[^a-z0-9]+", " ", str(name).lower().replace("&", " and "))
+    words = s.split()
+    for short, long in MATCH_NAME_EXPANSIONS:
+        words = [long if w == short else w for w in words]
+    s = " ".join(words)
     return [t for t in s.split() if t not in MATCH_STOP_WORDS]
 
 
@@ -161,6 +168,13 @@ def name_score(a: str, b: str) -> float:
     jac = len(set(ta) & set(tb)) / len(set(ta) | set(tb))
     seq = SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio()
     return 0.6 * jac + 0.4 * seq
+
+
+def nav_agrees(points: PricePoints, day: date, nav: float,
+               window_days: int = MATCH_NAV_WINDOW_DAYS) -> bool:
+    """True if any NAV within window_days of `day` is within MATCH_NAV_TOLERANCE of `nav`."""
+    lo, hi = day - timedelta(days=window_days), day + timedelta(days=window_days)
+    return any(lo <= d <= hi and abs(v / nav - 1) < MATCH_NAV_TOLERANCE for d, v in points if v)
 
 
 def value_at(points: PricePoints, day: date) -> float | None:
@@ -218,8 +232,7 @@ class SchemeMatcher:
                 meta, hist = self._client.history(code)
             except Exception:
                 continue
-            nav = value_at(hist, ref_date) if ref_date else None
-            if nav and ref_nav and abs(nav / ref_nav - 1) < MATCH_NAV_TOLERANCE:
+            if ref_date and ref_nav and nav_agrees(hist, ref_date, ref_nav):
                 return FundMatch(scheme_name, code, amfi_name, MatchStatus.VERIFIED, score, meta, hist)
 
         score, code, amfi_name = candidates[0]
@@ -315,8 +328,9 @@ class MarketDataService:
         self._mfapi = mfapi or MfapiClient()
 
     def refresh(self, funds_only: bool = False) -> RefreshSummary:
-        """Fetch prices, NAVs and benchmarks. funds_only skips stocks and benchmarks
-        (used by the advisor's refresh_fund_navs tool)."""
+        """Fetch prices, NAVs and benchmarks. funds_only skips stocks (used by the
+        Refresh NAV button and the advisor's refresh_fund_navs tool); the Nifty
+        benchmarks are always refreshed, so fund comparisons stay current."""
         started = time.time()
         summary = RefreshSummary()
         symbols, funds, first_flow = self._targets()
@@ -325,8 +339,7 @@ class MarketDataService:
 
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             stock_jobs = [] if funds_only else [pool.submit(self._fetch_stock, s, since) for s in symbols]
-            bench_jobs = {} if funds_only else {
-                b: pool.submit(self._fetch_benchmark, b, bench_since) for b in Benchmark.ALL}
+            bench_jobs = {b: pool.submit(self._fetch_benchmark, b, bench_since) for b in Benchmark.ALL}
             try:
                 schemes = self._mfapi.scheme_list()
             except Exception as exc:
@@ -374,6 +387,7 @@ class MarketDataService:
                 if m.code and m.history:
                     repo.replace_history(key, [p for p in m.history if p[0] >= since])
                     summary.funds_verified += 1
+                    save_grandfathered_nav(session, m.scheme_name, m.history, m.code, now)
                 else:
                     summary.funds_unmatched.append(f"{m.scheme_name}: {m.status}")
 

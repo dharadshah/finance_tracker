@@ -47,9 +47,19 @@ ASSET_CLASS_KEYWORDS = (
 )
 
 
+# Words in a fund name that mean it invests abroad. AMFI files some of these funds as
+# Sectoral/Thematic equity, but they are international exposure and are taxed as
+# non-equity, so the name wins over the AMFI category (a category you set still wins).
+INTERNATIONAL_NAME_MARKERS = (
+    "us equity", "us bluechip", "nasdaq", "s&p 500", "global", "overseas", "international",
+    "world", "emerging markets", "greater china", "japan", "europe",
+)
+
+
 class CategorySource:
     """Where a fund's category came from, strongest first."""
     USER     = "set by you"
+    ABROAD   = "fund name shows it invests abroad"
     AMFI     = "AMFI category"
     METADATA = "fund metadata"
     NAME     = "guessed from the fund name"

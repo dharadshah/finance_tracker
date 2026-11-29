@@ -24,6 +24,9 @@ FUND_NAME_SYNONYMS = {
 }
 MAX_FUND_MATCHES = 20
 NAV_STALE_DAYS = 7          # a NAV older than this is reported as old in get_holdings
+# AMFI publishes NAVs on weekdays, in the evening; the newest NAV to expect is the
+# previous weekday's (market holidays are not known, so they may prompt an extra refresh)
+NAV_PUBLISH_WEEKDAYS = (0, 1, 2, 3, 4)
 
 
 class NavSource:

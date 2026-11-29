@@ -8,7 +8,7 @@ its Target tab and the MF Analysis page.
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,6 +22,7 @@ from finance_tracker.constants.advisor_tools import (
     GET_TARGETS_SCHEMA,
     LIST_CATEGORIES_DESCRIPTION,
     LIST_CATEGORIES_SCHEMA,
+    NAV_PUBLISH_WEEKDAYS,
     NAV_STALE_DAYS,
     NavSource,
     ToolMessages,
@@ -44,6 +45,14 @@ SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 def _owner(args: dict) -> str | None:
     return str(args.get("owner") or "").strip() or None
+
+
+def expected_latest_nav_date(today: date) -> date:
+    """The newest NAV that should exist this morning: the previous publishing weekday."""
+    d = today - timedelta(days=1)
+    while d.weekday() not in NAV_PUBLISH_WEEKDAYS:
+        d -= timedelta(days=1)
+    return d
 
 
 def _pct(part: float, whole: float) -> float:
@@ -105,8 +114,11 @@ class GetHoldingsTool(_PortfolioTool):
         today = self._today()
         dated = [r for r in rows if r.nav_date]
         amfi = [r.nav_date for r in rows if r.nav_source == NavSource.AMFI and r.nav_date]
+        expected = expected_latest_nav_date(today)
         return {
             "latest_amfi_nav_date": max(amfi).isoformat() if amfi else None,
+            "expected_latest_nav_date": expected.isoformat(),
+            "navs_current": bool(amfi) and max(amfi) >= expected,
             "funds_with_nav_older_than_days": NAV_STALE_DAYS,
             "funds_with_old_nav": sorted(r.scheme_name for r in dated
                                          if (today - r.nav_date).days > NAV_STALE_DAYS),
