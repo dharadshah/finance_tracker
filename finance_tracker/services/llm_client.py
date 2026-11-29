@@ -20,7 +20,9 @@ from finance_tracker.services.advisor_tools.base import ToolRegistry
 from finance_tracker.services.cancellation import CancelToken, OperationCancelled
 from finance_tracker.constants.llm import (
     ANTHROPIC_MAX_TOKENS,
+    ANTHROPIC_STOP_MAX_TOKENS,
     ANTHROPIC_STOP_TOOL_USE,
+    GROQ_FINISH_LENGTH,
     GROQ_REASONING_EFFORT,
     LLM_TIMEOUT_SECONDS,
     LLMMessages,
@@ -47,6 +49,7 @@ class LLMReply:
     text:       str
     model:      str
     tools_used: list[str] = field(default_factory=list)
+    truncated:  bool = False     # the answer stopped at the token limit
 
 
 class LLMClient(ABC):
@@ -81,8 +84,10 @@ class AnthropicLLMClient(LLMClient):
     def complete(self, system: str, messages: list[dict], max_tokens: int,
                  temperature: float | None = None, cancel: CancelToken | None = None) -> LLMReply:
         # temperature is not sent: Claude models with adaptive thinking manage it themselves
-        text, model, _ = self._stream(system, messages, max_tokens, cancel)
-        return self._reply(text, model)
+        text, model, final = self._stream(system, messages, max_tokens, cancel)
+        reply = self._reply(text, model)
+        reply.truncated = self._truncated(final)
+        return reply
 
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
                             max_tokens: int, temperature: float | None = None,
@@ -114,7 +119,12 @@ class AnthropicLLMClient(LLMClient):
                              {"role": "user", "content": results}]
         reply = self._reply(text, model)
         reply.tools_used = used
+        reply.truncated = self._truncated(final)
         return reply
+
+    @staticmethod
+    def _truncated(final) -> bool:
+        return getattr(final, "stop_reason", None) == ANTHROPIC_STOP_MAX_TOKENS
 
     def _stream(self, system: str, messages: list[dict], max_tokens: int,
                 cancel: CancelToken | None, **extra) -> tuple[str, str, object | None]:
@@ -169,6 +179,7 @@ class GroqLLMClient(LLMClient):
         kwargs = {"temperature": temperature} if temperature is not None else {}
         parts: list[str] = []
         stream = None
+        truncated = False
         try:
             stream = self._client.chat.completions.create(
                 model=self.model,
@@ -183,6 +194,8 @@ class GroqLLMClient(LLMClient):
                     raise LLMCancelled(cancel.request_id)
                 if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                     parts.append(chunk.choices[0].delta.content)
+                if chunk.choices and getattr(chunk.choices[0], "finish_reason", None) == GROQ_FINISH_LENGTH:
+                    truncated = True
         except LLMCancelled:
             raise
         except Exception as exc:
@@ -193,7 +206,7 @@ class GroqLLMClient(LLMClient):
         text = "".join(parts).strip()
         if not text:
             raise LLMCallError(LLMMessages.EMPTY_REPLY.format(provider="Groq"))
-        return LLMReply(text=text, model=self.model)
+        return LLMReply(text=text, model=self.model, truncated=truncated)
 
 
 def get_llm_client(provider: str | None = None) -> LLMClient:

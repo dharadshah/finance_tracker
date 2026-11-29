@@ -72,7 +72,7 @@ export default function RebalancePage() {
       {loading && (
         <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">
           <div className="text-gray-500 text-sm mb-2">Running portfolio analysis...</div>
-          <div className="text-gray-400 text-xs">This takes 10-15 seconds. The AI advisor is reviewing your funds.</div>
+          <div className="text-gray-400 text-xs">This takes one to three minutes. The MF advisor is reviewing every fund, its tax lots and your targets.</div>
         </div>
       )}
 

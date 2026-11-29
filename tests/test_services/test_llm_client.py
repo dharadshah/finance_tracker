@@ -292,3 +292,78 @@ def test_stop_endpoint_ends_a_running_chat(monkeypatch):
     assert seen.get("stopped") and result["resp"].status_code == 499
     assert time.time() - started < 2
     assert client.post("/api/advisor/cancel/req-123").json()["cancelled"] is False   # already finished
+
+
+# ── Rebalance report: tolerant parsing and clear errors ───────────────────────
+
+def _analysis():
+    from datetime import date
+    from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
+    return PortfolioAnalysis(owner="Dhara", analysis_date=date.today(), total_value=0, total_invested=0,
+                             total_pnl=0, holdings=[], asset_allocation=None, problem_funds=[],
+                             overlaps=[], sector_concentration=[], tax_estimates=[])
+
+
+def _agent(text, truncated=False):
+    from finance_tracker.services.advisor_chat_service import AdvisorChatService
+    from finance_tracker.services.advisor_tools import ToolRegistry
+    from finance_tracker.services.llm_client import LLMReply
+    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+
+    class Client:
+        def complete(self, system, messages, max_tokens, **kw):
+            return LLMReply(text, "m", truncated=truncated)
+
+    class Advisor(AdvisorChatService):
+        def build_context(self, owner, benchmark=None):
+            return "ctx"
+
+    return RebalancingAgent(Advisor(client=Client(), tools=ToolRegistry([])))
+
+
+def test_rebalance_report_accepts_messy_json():
+    import json
+    raw = {"confidence_score": "85", "executive_summary": "Too many small funds.",
+           "key_issues": ["Overlap", {"issue": "Small caps 25%"}, None],
+           "fund_recommendations": [
+               {"action": "exit", "fund_name": "Sundaram Mid Cap", "folio": 501761028124, "reason": None,
+                "urgency": "HIGH", "tax_note": "null"},
+               "not a dict"],
+           "allocation_actions": [{"asset_class": "Equity", "current_pct": "90.2%", "target_pct": 80,
+                                   "gap_pct": None, "action": "Decrease", "how": "Move to debt"}],
+           "advisor_explanation": "Para one.\n\nPara two."}
+    report = _agent("Sure, here is the report:\n" + json.dumps(raw))._parse_response(raw, _analysis())
+    assert report.confidence_score == 85 and report.key_issues == ["Overlap", "Small caps 25%"]
+    rec = report.fund_recommendations[0]
+    assert (rec.action, rec.folio, rec.reason, rec.urgency, rec.tax_note) == ("EXIT", "501761028124", "", "high", None)
+    alloc = report.allocation_actions[0]
+    assert alloc.current_pct == 90.2 and alloc.gap_pct == pytest.approx(10.2) and alloc.action == "DECREASE"
+
+
+def test_rebalance_report_errors_say_why():
+    from finance_tracker.services.rebalancing_agent import RebalanceError
+    with pytest.raises(RebalanceError, match="cut off"):
+        _agent('{"confidence_score": 80', truncated=True).generate_report(_analysis())
+    with pytest.raises(RebalanceError, match="did not contain a JSON"):
+        _agent("I cannot do that.").generate_report(_analysis())
+    with pytest.raises(RebalanceError, match="could not be read"):
+        _agent('{"confidence_score": 80, "key_issues": [}').generate_report(_analysis())
+
+
+def test_rebalance_endpoint_returns_the_error_to_the_page(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import mutual_funds
+    from finance_tracker.services import portfolio_analyzer, rebalancing_agent
+    from finance_tracker.services.advisor_chat_service import AdvisorUnavailableError
+
+    monkeypatch.setattr(portfolio_analyzer.PortfolioAnalyzer, "analyze", lambda self, owner: _analysis())
+
+    def fail(self, analysis):
+        raise AdvisorUnavailableError("The advisor could not answer right now: credit balance is too low")
+    monkeypatch.setattr(rebalancing_agent.RebalancingAgent, "generate_report", fail)
+
+    app = FastAPI()
+    app.include_router(mutual_funds.router)
+    r = TestClient(app).post("/api/mf/rebalance?owner=Dhara")
+    assert r.status_code == 502 and "credit balance" in r.json()["detail"]

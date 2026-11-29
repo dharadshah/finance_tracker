@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, Form
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from pydantic import BaseModel
 from datetime import date
 from decimal import Decimal
@@ -473,13 +473,18 @@ def run_rebalancing_analysis(owner: str = "Dhara"):
     Returns structured recommendations with advisor explanation.
     """
     from finance_tracker.services.portfolio_analyzer import PortfolioAnalyzer
-    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+    from finance_tracker.services.advisor_chat_service import AdvisorError, AdvisorUnavailableError
+    from finance_tracker.services.rebalancing_agent import RebalanceError, RebalancingAgent
 
     analyzer = PortfolioAnalyzer()
     analysis = analyzer.analyze(owner)
 
-    agent  = RebalancingAgent()
-    report = agent.generate_report(analysis)
+    try:
+        report = RebalancingAgent().generate_report(analysis)
+    except AdvisorError as exc:                       # setup: no key, no holdings
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (AdvisorUnavailableError, RebalanceError) as exc:   # LLM call failed or reply unusable
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return RebalancingReportResponse(
         owner=report.owner,

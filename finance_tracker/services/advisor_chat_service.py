@@ -95,6 +95,7 @@ class AdvisorReply:
     model:        str
     generated_at: datetime
     tools_used:   list[str] = field(default_factory=list)
+    truncated:    bool = False
 
 
 def _tax_placeholders() -> dict:
@@ -153,7 +154,7 @@ class BaseAdvisorChat:
         system = self.PROMPT.format(owner=owner, context=context, **_tax_placeholders())
         reply = self._call_llm(system, messages, cancel, tools, max_tokens)
         return AdvisorReply(reply=reply.text, model=reply.model, generated_at=datetime.now(),
-                            tools_used=list(reply.tools_used))
+                            tools_used=list(reply.tools_used), truncated=reply.truncated)
 
     @staticmethod
     def _check(cancel: CancelToken | None) -> None:
