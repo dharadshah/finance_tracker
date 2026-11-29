@@ -15,6 +15,7 @@ from finance_tracker.database import Base
 from finance_tracker.models import Account
 from finance_tracker.models.investment import MFHolding, MFNavHistory, MFTransaction
 from finance_tracker.models.market_data import MarketPriceHistory, MarketSeries
+from finance_tracker.models.user_profile import UserProfile
 from finance_tracker.services.advisor_tools import FindFundHoldingsTool, ToolRegistry
 from finance_tracker.services.cancellation import CancelToken
 from finance_tracker.services.llm_client import LLMCancelled, get_llm_client
@@ -35,6 +36,7 @@ def session_factory():
             Account(id=12, name="NJ India Invest", institution="NJ India Invest", owner="Dhara", account_type="mf_folio"),
             Account(id=13, name="Groww MF", institution="Groww", owner="Dhara", account_type="mf_folio"),
         ])
+        s.add(UserProfile(owner="Dhara", age=38, risk_tolerance="aggressive", investment_horizon=15))
         s.add_all([
             MFHolding(account_id=4, scheme_code="x1", scheme_name=KOTAK, folio_number="9038387/25",
                       units=Decimal("225.082"), avg_nav=Decimal("213.2450"), invested_amount=Decimal("48000"),
@@ -285,17 +287,21 @@ def test_set_fund_category_rejects_unclear_requests(session_factory):
 
 # -- data-changing tools are offered only when asked --------------------------------
 
-@pytest.mark.parametrize("message, offered", [
-    ("In which portfolio do I have Kotak Small Cap?", {"find_fund_holdings"}),
-    ("Is my NAV updated?", {"find_fund_holdings"}),
-    ("Which category is Kotak Small Cap in?", {"find_fund_holdings"}),
-    ("Please refresh the NAVs for my mutual funds", {"find_fund_holdings", "refresh_fund_navs"}),
-    ("Kotak is classed as Other, change it to Small Cap", {"find_fund_holdings", "set_fund_category"}),
-    ("Set the category of Quant ELSS to ELSS", {"find_fund_holdings", "set_fund_category"}),
+READ_TOOLS = {"get_holdings", "find_fund_holdings", "list_fund_categories", "get_allocation_targets"}
+
+
+@pytest.mark.parametrize("message, extra", [
+    ("In which portfolio do I have Kotak Small Cap?", set()),
+    ("Is my NAV updated?", set()),
+    ("Which category is Kotak Small Cap in?", set()),
+    ("Please refresh the NAVs for my mutual funds", {"refresh_fund_navs"}),
+    ("Kotak is classed as Other, change it to Small Cap", {"set_fund_category"}),
+    ("Set the category of Quant ELSS to ELSS", {"set_fund_category"}),
 ])
-def test_write_tools_need_an_explicit_request(message, offered):
+def test_write_tools_need_an_explicit_request(message, extra):
     from finance_tracker.services.advisor_tools import mf_advisor_tools
-    assert set(mf_advisor_tools().for_message(message).names()) == offered
+    assert set(mf_advisor_tools().for_message(message).names()) == READ_TOOLS | extra
+    assert set(mf_advisor_tools().read_only().names()) == READ_TOOLS
 
 
 def test_refresh_tool_reports_the_summary():
@@ -338,3 +344,47 @@ def test_chat_offers_refresh_only_when_asked():
     chat.chat("Dhara", [ChatTurn("user", "How are my funds doing?")])
     chat.chat("Dhara", [ChatTurn("user", "Refresh the NAVs please")])
     assert offered == [[], ["refresh_fund_navs"]]
+
+
+# -- portfolio-wide tools -----------------------------------------------------------
+
+def test_get_holdings_returns_every_holding_with_weights(session_factory):
+    from finance_tracker.services.advisor_tools import GetHoldingsTool
+    data = GetHoldingsTool(session_factory, today=lambda: TODAY).run({"owner": "Dhara"})
+    assert data["holdings_count"] == 3
+    assert sum(h["weight_pct"] for h in data["holdings"]) == pytest.approx(100, abs=0.05)
+    top = data["holdings"][0]
+    assert top["scheme_name"] == KOTAK and top["portfolio"] == "Kuvera Portfolio" and top["category"] == "Small Cap"
+    status = data["nav_status"]
+    assert status["latest_amfi_nav_date"] == "2026-11-27"
+    assert status["funds_valued_at_cost"] == ["Kotak Small Cap Fund Regular Growth"]
+    only_nj = GetHoldingsTool(session_factory, today=lambda: TODAY).run({"portfolio": "nj india"})
+    assert only_nj["holdings_count"] == 1 and only_nj["holdings"][0]["platform"] == "NJ India Invest"
+    from finance_tracker.services.advisor_tools import ToolRegistry
+    missing = ToolRegistry([GetHoldingsTool(session_factory)]).execute("get_holdings", {"owner": "Nobody"})
+    assert missing.is_error and "No mutual fund holdings" in missing.content
+
+
+def test_list_fund_categories_groups_by_category(session_factory):
+    from finance_tracker.services.advisor_tools import ListFundCategoriesTool
+    data = ListFundCategoriesTool(session_factory, today=lambda: TODAY).run({})
+    held = {c["category"]: c for c in data["categories_held"]}
+    assert held["Small Cap"]["funds"] == 2 and held["Flexi Cap"]["funds"] == 1
+    assert held["Small Cap"]["asset_class"] == "Equity"
+    assert sum(c["weight_pct"] for c in data["categories_held"]) == pytest.approx(100, abs=0.05)
+    known = {c["category"]: c["asset_class"] for c in data["all_categories"]}
+    assert known["Gold"] == "Gold" and known["Large Cap"] == "Equity" and known["Debt"] == "Debt"
+
+
+def test_get_allocation_targets_explains_where_targets_come_from(session_factory):
+    from finance_tracker.services.advisor_tools import GetAllocationTargetsTool, ToolRegistry
+    data = GetAllocationTargetsTool(session_factory, today=lambda: TODAY).run({"owner": "Dhara"})
+    assert "age 38" in data["targets_source"] and "aggressive" in data["targets_source"]
+    rows = {r["asset_class"]: r for r in data["asset_classes"]}
+    # 100 - 38 = 62, +10 for aggressive = 72 equity, 15% of it abroad = 11; rest 28: gold 7, debt 21
+    assert (rows["Equity"]["target_pct"], rows["International"]["target_pct"],
+            rows["Debt"]["target_pct"], rows["Gold"]["target_pct"]) == (61, 11, 21, 7)
+    assert rows["Equity"]["current_pct"] == 100 and rows["Equity"]["gap_pct"] == 39
+    assert data["category_targets"] is None and "per asset class only" in data["note"]
+    assert ToolRegistry([GetAllocationTargetsTool(session_factory)]).execute(
+        "get_allocation_targets", {"owner": "Yashvi"}).is_error

@@ -23,6 +23,7 @@ from finance_tracker.models.investment import MFHolding, MFTransaction
 from finance_tracker.models.fund_metadata import FundMetadata
 from finance_tracker.models.user_profile import UserProfile
 from finance_tracker.models.account import Account
+from finance_tracker.services.allocation_targets import target_allocation
 from finance_tracker.services.fund_categories import FundCategoryResolver
 from finance_tracker.services.fund_navs import FundNavResolver
 from finance_tracker.services.portfolio_analytics import fund_house
@@ -201,34 +202,8 @@ class PortfolioAnalyzer:
             for k, v in current.items()
         } if total_value else {}
 
-        # Target allocation — from profile or derived
-        target_pct: dict[str, float] = {}
-        if profile:
-            if profile.target_equity_pct:
-                target_pct["Equity"]        = float(profile.target_equity_pct)
-                target_pct["Debt"]          = float(profile.target_debt_pct or 0)
-                target_pct["Gold"]          = float(profile.target_gold_pct or 0)
-                target_pct["International"] = float(profile.target_international_pct or 0)
-                target_pct["Other"]         = float(profile.target_other_pct or 0)
-            else:
-                # Use derived targets from _derive_targets logic
-                age  = profile.age or 35
-                risk = profile.risk_tolerance or "moderate"
-                base_equity   = max(30, min(90, 100 - age))
-                adj           = {"conservative": -15, "moderate": 0, "aggressive": 10}.get(risk, 0)
-                equity        = max(20, min(90, base_equity + adj))
-                international = round(equity * 0.15)
-                pure_equity   = equity - international
-                remaining     = 100 - equity
-                gold          = min(10, round(remaining * 0.25))
-                debt          = remaining - gold
-                target_pct    = {
-                    "Equity":        pure_equity,
-                    "International": international,
-                    "Debt":          debt,
-                    "Gold":          gold,
-                    "Other":         0,
-                }
+        # Target allocation: from the profile, or worked out from age and risk
+        target_pct = target_allocation(profile).targets
 
         # Gaps: positive = overweight, negative = underweight
         all_classes = set(list(current_pct.keys()) + list(target_pct.keys()))

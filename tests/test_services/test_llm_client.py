@@ -211,7 +211,8 @@ def test_rebalancing_report_comes_from_the_mf_advisor_with_read_only_tools():
     report = RebalancingAgent(Advisor(client=Client(), tools=mf_advisor_tools())).generate_report(analysis)
     assert report.confidence_score == 80 and report.executive_summary == "ok"
     assert "HOLDINGS ..." in seen["system"] and "SEBI" in seen["system"]    # the advisor's prompt and context
-    assert seen["tools"] == ["find_fund_holdings"]                         # no data-changing tools
+    assert "set_fund_category" not in seen["tools"] and "refresh_fund_navs" not in seen["tools"]
+    assert "get_holdings" in seen["tools"]
     assert seen["max_tokens"] >= 12000
 
 

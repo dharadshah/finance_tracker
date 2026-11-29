@@ -47,7 +47,10 @@ export const ADVISOR_LABELS = {
 
 // Shown under an answer for each tool the advisor called (names from the backend)
 export const ADVISOR_TOOL_LABELS = {
+  get_holdings: 'read all holdings',
   find_fund_holdings: 'looked up fund holdings',
+  list_fund_categories: 'read fund categories',
+  get_allocation_targets: 'read allocation targets',
   set_fund_category: 'changed a fund category',
   refresh_fund_navs: 'refreshed mutual fund NAVs',
 }
