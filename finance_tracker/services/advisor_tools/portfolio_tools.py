@@ -26,13 +26,14 @@ from finance_tracker.constants.advisor_tools import (
     NavSource,
     ToolMessages,
     ToolName,
+    ToolSummaries,
 )
 from finance_tracker.constants.allocation import CATEGORY_TARGETS_POINTER
 from finance_tracker.constants.category_targets import CategoryTargetMessages
 from finance_tracker.constants.fund_categories import FUND_CATEGORIES, AssetClass
 from finance_tracker.database import get_session
 from finance_tracker.models.user_profile import UserProfile
-from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
+from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError, rupees
 from finance_tracker.services.allocation_targets import target_allocation
 from finance_tracker.services.category_targets import compare_with_targets, load_category_targets
 from finance_tracker.services.fund_categories import asset_class_for
@@ -96,6 +97,10 @@ class GetHoldingsTool(_PortfolioTool):
             "portfolios_checked": checked,
         }
 
+    def summarize(self, data: dict) -> str:
+        return ToolSummaries.HOLDINGS.format(count=data["holdings_count"], value=rupees(data["total_current_value"]),
+                                             nav_date=data["nav_status"]["latest_amfi_nav_date"] or "unknown")
+
     def _nav_status(self, rows: list[HoldingRow]) -> dict:
         today = self._today()
         dated = [r for r in rows if r.nav_date]
@@ -144,6 +149,11 @@ class ListFundCategoriesTool(_PortfolioTool):
                                       "metadata, then a guess from the fund name.",
         }
 
+    def summarize(self, data: dict) -> str:
+        top = data["categories_held"][0]
+        return ToolSummaries.CATEGORIES.format(count=len(data["categories_held"]), top=top["category"],
+                                               pct=top["weight_pct"])
+
 
 class GetAllocationTargetsTool(_PortfolioTool):
     name = ToolName.GET_TARGETS
@@ -186,6 +196,12 @@ class GetAllocationTargetsTool(_PortfolioTool):
             "note": CATEGORY_TARGETS_POINTER,
         }
 
+    def summarize(self, data: dict) -> str:
+        rows = ", ".join(ToolSummaries.TARGET_ROW.format(name=r["asset_class"], target=r["target_pct"],
+                                                         current=r["current_pct"])
+                         for r in data["asset_classes"] if r["target_pct"] or r["current_pct"])
+        return ToolSummaries.TARGETS.format(rows=rows, source=data["targets_source"])
+
 
 class GetCategoryTargetsTool(_PortfolioTool):
     name = ToolName.GET_CATEGORY_TARGETS
@@ -203,3 +219,9 @@ class GetCategoryTargetsTool(_PortfolioTool):
         if not targets:
             result["note"] = CategoryTargetMessages.NONE_SET.format(owner=owner)
         return result
+
+    def summarize(self, data: dict) -> str:
+        if not data["targets_set"]:
+            return ToolSummaries.NO_CATEGORY_TARGETS
+        return ", ".join(ToolSummaries.TARGET_ROW.format(name=b["bucket"], target=b["target_pct"],
+                                                         current=b["current_pct"]) for b in data["buckets"])

@@ -1,4 +1,10 @@
+import asyncio
+import json
+import logging
+import queue
+
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from datetime import date
 from decimal import Decimal
@@ -21,6 +27,11 @@ from finance_tracker.services.fund_navs import FundNavResolver
 from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
 from finance_tracker.api.cancellable import run_cancellable
 from finance_tracker.constants.advisor_chat import STOPPED_STATUS_CODE
+from finance_tracker.constants.agent_events import STREAM_MEDIA_TYPE, STREAM_POLL_SECONDS, AgentEventType
+from finance_tracker.services.agent_events import AgentEvent
+from finance_tracker.services.cancellation import registry as cancel_registry
+
+logger = logging.getLogger(__name__)
 from finance_tracker.services.market_data_service import MarketDataService
 
 
@@ -470,33 +481,11 @@ def list_fund_metadata():
             for r in records
         ]
 
-@router.post("/rebalance", response_model=RebalancingReportResponse)
-async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
-    """
-    Runs the rebalance agent: it fetches targets, holdings, refreshes NAVs when they
-    are more than a day old, reads the tax position and fund performance through its
-    tools, and returns a structured report. Takes a few minutes. Leaving the page
-    stops the agent.
-    """
-    from finance_tracker.services.advisor_chat_service import (
-        AdvisorCancelled, AdvisorError, AdvisorUnavailableError)
-    from finance_tracker.services.rebalancing_agent import RebalanceError, RebalancingAgent
-
-    try:
-        report = await run_cancellable(http_request, None,
-                                       lambda token: RebalancingAgent().generate_report(owner, token))
-    except AdvisorError as exc:                       # setup: no key, no holdings
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except AdvisorCancelled as exc:
-        raise HTTPException(status_code=STOPPED_STATUS_CODE, detail=str(exc)) from exc
-    except (AdvisorUnavailableError, RebalanceError) as exc:   # LLM call failed or reply unusable
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
+def _report_response(report, owner: str) -> RebalancingReportResponse:
     with get_session() as session:                    # totals after any NAV refresh
         rows = PortfolioHoldingsReader(session).load(owner)
     total_value = sum(r.current_value for r in rows)
     total_invested = sum(r.invested for r in rows)
-
     return RebalancingReportResponse(
         owner=report.owner,
         report_date=report.report_date,
@@ -504,26 +493,13 @@ async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
         executive_summary=report.executive_summary,
         key_issues=report.key_issues,
         fund_recommendations=[
-            FundRecommendationResponse(
-                action=r.action,
-                fund_name=r.fund_name,
-                folio=r.folio,
-                reason=r.reason,
-                urgency=r.urgency,
-                tax_note=r.tax_note,
-                switch_to=r.switch_to,
-            )
+            FundRecommendationResponse(action=r.action, fund_name=r.fund_name, folio=r.folio, reason=r.reason,
+                                       urgency=r.urgency, tax_note=r.tax_note, switch_to=r.switch_to)
             for r in report.fund_recommendations
         ],
         allocation_actions=[
-            AllocationActionResponse(
-                asset_class=a.asset_class,
-                current_pct=a.current_pct,
-                target_pct=a.target_pct,
-                gap_pct=a.gap_pct,
-                action=a.action,
-                how=a.how,
-            )
+            AllocationActionResponse(asset_class=a.asset_class, current_pct=a.current_pct, target_pct=a.target_pct,
+                                     gap_pct=a.gap_pct, action=a.action, how=a.how)
             for a in report.allocation_actions
         ],
         advisor_explanation=report.advisor_explanation,
@@ -535,3 +511,107 @@ async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
         nav_refreshed=report.nav_refreshed,
         model=report.model,
     )
+
+
+def _rebalance_error(exc: Exception) -> tuple[int, str] | None:
+    """HTTP status and message for an agent failure the page should show."""
+    from finance_tracker.services.advisor_chat_service import (
+        AdvisorCancelled, AdvisorError, AdvisorUnavailableError)
+    from finance_tracker.services.rebalancing_agent import RebalanceError
+    if isinstance(exc, AdvisorError):                 # setup: no key, no holdings
+        return 400, str(exc)
+    if isinstance(exc, AdvisorCancelled):
+        return STOPPED_STATUS_CODE, str(exc)
+    if isinstance(exc, (AdvisorUnavailableError, RebalanceError)):   # LLM failed or reply unusable
+        return 502, str(exc)
+    return None
+
+
+@router.post("/rebalance", response_model=RebalancingReportResponse)
+async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
+    """
+    Runs the rebalance agent and returns its report in one response. The page uses
+    /rebalance/stream instead, which also reports progress. Leaving stops the agent.
+    """
+    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+    try:
+        report = await run_cancellable(http_request, None,
+                                       lambda token: RebalancingAgent().generate_report(owner, token))
+    except Exception as exc:
+        mapped = _rebalance_error(exc)
+        if mapped is None:
+            raise
+        raise HTTPException(status_code=mapped[0], detail=mapped[1]) from exc
+    return _report_response(report, owner)
+
+
+@router.post("/rebalance/stream")
+async def stream_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
+    """
+    Runs the rebalance agent and streams its progress as JSON lines: round, thinking,
+    text, tool_started, tool_done, then one report or error line. Closing the
+    connection (the page's Stop button) stops the agent.
+    """
+    from finance_tracker.services.rebalancing_agent import RebalancingAgent
+
+    events: queue.Queue = queue.Queue()
+    token = cancel_registry.register(None)
+    done = object()
+
+    def job() -> None:
+        try:
+            report = RebalancingAgent().generate_report(owner, token, on_event=events.put)
+            events.put(AgentEvent(AgentEventType.REPORT, text=_report_response(report, owner).model_dump_json()))
+        except Exception as exc:                      # noqa: BLE001 - reported to the page below
+            mapped = _rebalance_error(exc)
+            if mapped is None:
+                logger.exception("Rebalance agent failed")
+                mapped = (500, str(exc))
+            events.put(AgentEvent(AgentEventType.ERROR, ok=False, summary=mapped[1], round=mapped[0]))
+        finally:
+            events.put(done)
+
+    async def lines():
+        asyncio.get_running_loop().run_in_executor(None, job)
+        try:
+            finished = False
+            while not finished:
+                batch = []
+                while True:
+                    try:
+                        item = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if item is done:
+                        finished = True
+                        break
+                    batch.append(item)
+                for line in _coalesce(batch):
+                    yield line
+                if not finished:
+                    if await http_request.is_disconnected():
+                        break
+                    await asyncio.sleep(STREAM_POLL_SECONDS)
+        finally:
+            token.cancel()          # stops the agent if the page went away; no-op when it finished
+            cancel_registry.release(token)
+
+    return StreamingResponse(lines(), media_type=STREAM_MEDIA_TYPE)
+
+
+def _coalesce(batch: list) -> list[str]:
+    """JSON lines for a batch of events, merging runs of thinking or text chunks."""
+    out: list[dict] = []
+    for e in batch:
+        if e.type == AgentEventType.REPORT:
+            out.append({"type": e.type, "report": json.loads(e.text)})
+            continue
+        if e.type == AgentEventType.ERROR:
+            out.append({"type": e.type, "status": e.round, "detail": e.summary})
+            continue
+        d = e.as_dict()
+        if out and e.type in (AgentEventType.THINKING, AgentEventType.TEXT) and out[-1]["type"] == e.type:
+            out[-1]["text"] += d.get("text", "")
+        else:
+            out.append(d)
+    return [json.dumps(d, default=str) + "\n" for d in out]

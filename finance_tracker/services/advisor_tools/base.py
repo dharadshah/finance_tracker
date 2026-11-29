@@ -23,6 +23,16 @@ from finance_tracker.constants.advisor_tools import ToolMessages
 logger = logging.getLogger(__name__)
 
 
+def rupees(value: float) -> str:
+    """Short rupee amount for summaries: Rs 77.29 L, Rs 2.36 Cr, Rs 48,000."""
+    v = float(value or 0)
+    if abs(v) >= 1e7:
+        return f"Rs {v / 1e7:.2f} Cr"
+    if abs(v) >= 1e5:
+        return f"Rs {v / 1e5:.2f} L"
+    return f"Rs {v:,.0f}"
+
+
 class ToolError(Exception):
     """Bad input or nothing found. The message goes back to the model."""
 
@@ -31,6 +41,7 @@ class ToolError(Exception):
 class ToolResult:
     content:  str
     is_error: bool = False
+    summary:  str | None = None     # one line for progress displays
 
 
 class AdvisorTool(ABC):
@@ -46,6 +57,10 @@ class AdvisorTool(ABC):
 
     def requested_in(self, message: str) -> bool:
         return all(re.search(p, message, re.IGNORECASE) for p in self.request_patterns)
+
+    def summarize(self, data: dict | list) -> str | None:
+        """One-line description of a result for the progress display (optional)."""
+        return None
 
     def spec(self) -> dict:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
@@ -93,4 +108,8 @@ class ToolRegistry:
             logger.exception("Advisor tool %s failed", name)
             return ToolResult(ToolMessages.FAILED.format(name=name, error=exc), is_error=True)
         logger.info("Advisor tool %s(%s) ran", name, args)
-        return ToolResult(json.dumps(data, default=str))
+        try:
+            summary = tool.summarize(data)
+        except Exception:       # noqa: BLE001 - a summary must never fail the tool
+            summary = None
+        return ToolResult(json.dumps(data, default=str), summary=summary)

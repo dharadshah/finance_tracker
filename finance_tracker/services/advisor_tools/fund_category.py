@@ -18,6 +18,7 @@ from finance_tracker.constants.advisor_tools import (
     SET_FUND_CATEGORY_DESCRIPTION,
     ToolMessages,
     ToolName,
+    ToolSummaries,
     set_fund_category_schema,
 )
 from finance_tracker.constants.fund_categories import FUND_CATEGORIES, AssetClass
@@ -95,3 +96,7 @@ class SetFundCategoryTool(AdvisorTool):
             "amfi_category": after.amfi_category,
             "message": message,
         }
+
+    def summarize(self, data: dict) -> str:
+        return ToolSummaries.CATEGORY_SET.format(scheme=data["scheme_name"], before=data["before"]["category"],
+                                                 after=data["after"]["category"])

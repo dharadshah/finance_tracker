@@ -21,9 +21,10 @@ from finance_tracker.constants.advisor_tools import (
     MAX_FUND_MATCHES,
     ToolMessages,
     ToolName,
+    ToolSummaries,
 )
 from finance_tracker.database import get_session
-from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
+from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError, rupees
 from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
@@ -79,3 +80,7 @@ class FindFundHoldingsTool(AdvisorTool):
             "holdings": holdings[:MAX_FUND_MATCHES],
             "portfolios_checked": checked,
         }
+
+    def summarize(self, data: dict) -> str:
+        return ToolSummaries.FIND.format(query=data["query"], count=data["matches"],
+                                         value=rupees(data["total_current_value"]))

@@ -16,7 +16,9 @@ from dataclasses import dataclass, field
 
 from finance_tracker.config import settings
 from finance_tracker.constants.advisor_tools import MAX_TOOL_ROUNDS
+from finance_tracker.constants.agent_events import AgentEventType
 from finance_tracker.services.advisor_tools.base import ToolRegistry
+from finance_tracker.services.agent_events import AgentEvent, EventSink, emit
 from finance_tracker.services.cancellation import CancelToken, OperationCancelled
 from finance_tracker.constants.llm import (
     ANTHROPIC_MAX_TOKENS,
@@ -66,9 +68,13 @@ class LLMClient(ABC):
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
                             max_tokens: int, temperature: float | None = None,
                             cancel: CancelToken | None = None,
-                            max_rounds: int = MAX_TOOL_ROUNDS) -> LLMReply:
+                            max_rounds: int = MAX_TOOL_ROUNDS,
+                            on_event: EventSink | None = None,
+                            thinking: dict | None = None) -> LLMReply:
         """Like complete(), but the model may call `tools` first, for up to max_rounds
-        round trips. Providers without tool support answer from the prompt alone."""
+        round trips. on_event receives progress (thinking, text, tool calls); thinking is
+        the provider's thinking setting. Providers without tool support answer from the
+        prompt alone."""
         return self.complete(system, messages, max_tokens, temperature, cancel)
 
 
@@ -95,7 +101,9 @@ class AnthropicLLMClient(LLMClient):
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
                             max_tokens: int, temperature: float | None = None,
                             cancel: CancelToken | None = None,
-                            max_rounds: int = MAX_TOOL_ROUNDS) -> LLMReply:
+                            max_rounds: int = MAX_TOOL_ROUNDS,
+                            on_event: EventSink | None = None,
+                            thinking: dict | None = None) -> LLMReply:
         if not tools:
             return self.complete(system, messages, max_tokens, temperature, cancel)
         conversation = list(messages)
@@ -103,9 +111,13 @@ class AnthropicLLMClient(LLMClient):
         text, model = "", self.model
         for round_no in range(max_rounds + 1):
             extra: dict = {"tools": tools.specs()}
+            if thinking:
+                extra["thinking"] = thinking
             if round_no == max_rounds:
                 extra["tool_choice"] = {"type": "none"}     # out of rounds: answer with what it has
-            text, model, final = self._stream(system, conversation, max_tokens, cancel, **extra)
+            emit(on_event, AgentEvent(AgentEventType.ROUND, round=round_no + 1))
+            text, model, final = self._stream(system, conversation, max_tokens, cancel,
+                                              on_event=on_event, **extra)
             if final is None or getattr(final, "stop_reason", None) != ANTHROPIC_STOP_TOOL_USE:
                 break
             results = []
@@ -114,8 +126,12 @@ class AnthropicLLMClient(LLMClient):
                     continue
                 if cancel is not None and cancel.cancelled:
                     raise LLMCancelled(cancel.request_id)
+                emit(on_event, AgentEvent(AgentEventType.TOOL_STARTED, tool=block.name,
+                                          input=block.input if isinstance(block.input, dict) else None))
                 result = tools.execute(block.name, block.input)
                 used.append(block.name)
+                emit(on_event, AgentEvent(AgentEventType.TOOL_DONE, tool=block.name, ok=not result.is_error,
+                                          summary=result.summary or (result.content[:300] if result.is_error else None)))
                 results.append({"type": "tool_result", "tool_use_id": block.id,
                                 "content": result.content, "is_error": result.is_error})
             # the assistant turn goes back unchanged (thinking blocks included), then the results
@@ -131,7 +147,8 @@ class AnthropicLLMClient(LLMClient):
         return getattr(final, "stop_reason", None) == ANTHROPIC_STOP_MAX_TOKENS
 
     def _stream(self, system: str, messages: list[dict], max_tokens: int,
-                cancel: CancelToken | None, **extra) -> tuple[str, str, object | None]:
+                cancel: CancelToken | None, on_event: EventSink | None = None,
+                **extra) -> tuple[str, str, object | None]:
         """One streamed request. Returns (text, model, final message or None)."""
         parts: list[str] = []
         model = self.model
@@ -150,6 +167,10 @@ class AnthropicLLMClient(LLMClient):
                     if getattr(event, "type", "") == "content_block_delta" and \
                             getattr(event.delta, "type", "") == "text_delta":
                         parts.append(event.delta.text)
+                        emit(on_event, AgentEvent(AgentEventType.TEXT, text=event.delta.text))
+                    elif getattr(event, "type", "") == "content_block_delta" and \
+                            getattr(event.delta, "type", "") == "thinking_delta":
+                        emit(on_event, AgentEvent(AgentEventType.THINKING, text=event.delta.thinking))
                     elif getattr(event, "type", "") == "message_start":
                         model = getattr(event.message, "model", model)
                 if hasattr(stream, "get_final_message"):

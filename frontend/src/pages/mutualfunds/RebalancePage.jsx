@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useOwner } from '../../context/owner'
-import axios from 'axios'
-import { ADVISOR_TOOL_LABELS } from '../../constants/advisor'
-import { REBALANCE_TEXT } from '../../constants/mutualFunds'
+import { streamRebalance } from '../../api/rebalance'
+import AgentProgress from '../../components/rebalance/AgentProgress'
+import { AGENT_EVENT, REBALANCE_TEXT } from '../../constants/mutualFunds'
+import { applyAgentEvent, formatElapsed, initialProgress } from '../../utils/agentProgress'
 
 const fmt = (n) =>
   `Rs.${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
@@ -33,21 +34,58 @@ export default function RebalancePage() {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState(null)
   const [activeTab, setActiveTab] = useState('summary')
+  const [progress, setProgress]   = useState(null)
+  const [startedAt, setStartedAt] = useState(null)
+  const [finishedAt, setFinishedAt] = useState(null)
+  const [now, setNow]             = useState(0)
+  const controllerRef = useRef(null)
+
+  // Tick the elapsed timer while the agent runs
+  useEffect(() => {
+    if (!loading) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [loading])
+
+  // Stop the agent if the page is left while it runs
+  useEffect(() => () => controllerRef.current?.abort(), [])
 
   async function runAnalysis() {
+    const controller = new AbortController()
+    controllerRef.current = controller
+    const start = Date.now()
     setLoading(true)
     setError(null)
     setReport(null)
+    setProgress(initialProgress())
+    setStartedAt(start)
+    setNow(start)
+    setFinishedAt(null)
     try {
-      const res = await axios.post(`/api/mf/rebalance?owner=${owner}`)
-      setReport(res.data)
-      setActiveTab('summary')
+      await streamRebalance(owner, (event) => {
+        setProgress((p) => applyAgentEvent(p, event))
+        if (event.type === AGENT_EVENT.REPORT) {
+          setReport(event.report)
+          setActiveTab('summary')
+        } else if (event.type === AGENT_EVENT.ERROR) {
+          setError(event.detail || REBALANCE_TEXT.FAILED)
+        }
+      }, controller.signal)
     } catch (e) {
-      setError(e.response?.data?.detail || 'Analysis failed. Please try again.')
+      setError(controller.signal.aborted ? REBALANCE_TEXT.STOPPED : (e.message || REBALANCE_TEXT.FAILED))
+      if (controller.signal.aborted) setProgress((p) => applyAgentEvent(p, { type: AGENT_EVENT.ERROR }))
     } finally {
+      controllerRef.current = null
       setLoading(false)
+      setFinishedAt(Date.now())
     }
   }
+
+  function stop() {
+    controllerRef.current?.abort()
+  }
+
+  const elapsed = startedAt ? formatElapsed((finishedAt || now) - startedAt) : ''
 
   return (
     <div>
@@ -58,36 +96,44 @@ export default function RebalancePage() {
             AI-powered analysis using your holdings, risk profile and fund metadata
           </p>
         </div>
-        <button
-          onClick={runAnalysis}
-          disabled={loading}
-          className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 text-sm font-medium disabled:opacity-50"
-        >
-          {loading ? 'Analysing...' : 'Run Analysis'}
-        </button>
+        {loading ? (
+          <button
+            onClick={stop}
+            className="bg-red-600 text-white px-6 py-2.5 rounded-lg hover:bg-red-700 text-sm font-medium"
+          >
+            {REBALANCE_TEXT.STOP}
+          </button>
+        ) : (
+          <button
+            onClick={runAnalysis}
+            className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 text-sm font-medium"
+          >
+            {REBALANCE_TEXT.RUN}
+          </button>
+        )}
       </div>
 
       {error && (
         <div className="mb-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>
       )}
 
-      {loading && (
-        <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">
-          <div className="text-gray-500 text-sm mb-2">Running portfolio analysis...</div>
-          <div className="text-gray-400 text-xs">{REBALANCE_TEXT.RUNNING}</div>
-        </div>
+      {loading && <p className="text-xs text-gray-500 mb-3">{REBALANCE_TEXT.RUNNING}</p>}
+
+      {progress && (
+        <AgentProgress
+          progress={progress}
+          running={loading}
+          elapsed={elapsed}
+          title={loading ? REBALANCE_TEXT.PROGRESS_TITLE : REBALANCE_TEXT.STEPS_TITLE}
+        />
       )}
 
       {report && (
         <>
-          {report.agent_steps?.length > 0 && (
-            <div className="mb-4 text-xs text-gray-500">
-              {REBALANCE_TEXT.STEPS}{' '}
-              {report.agent_steps.map((t) => ADVISOR_TOOL_LABELS[t] || t).join(', ')}.
-              {' '}{report.nav_refreshed ? REBALANCE_TEXT.NAV_REFRESHED : REBALANCE_TEXT.NAV_NOT_REFRESHED}
-              {report.model && <span> {REBALANCE_TEXT.MODEL} {report.model}.</span>}
-            </div>
-          )}
+          <div className="mb-4 text-xs text-gray-500">
+            {report.nav_refreshed ? REBALANCE_TEXT.NAV_REFRESHED : REBALANCE_TEXT.NAV_NOT_REFRESHED}
+            {report.model && <span> {REBALANCE_TEXT.MODEL} {report.model}.</span>}
+          </div>
           <div className="grid grid-cols-4 gap-4 mb-6">
             <div className="bg-white rounded-xl border border-gray-200 p-4">
               <div className="text-xs text-gray-500 mb-1">Portfolio Value</div>

@@ -52,10 +52,76 @@ export const CATEGORY_TARGET_TEXT = {
 // The saved total may differ from 100 by this much
 export const CATEGORY_TARGET_TOLERANCE = 0.5
 
+export const REBALANCE_API = {
+  STREAM: (owner) => `/api/mf/rebalance/stream?owner=${encodeURIComponent(owner)}`,
+}
+
+// The agent's plan, in order; a step is done when its tools have finished
+export const REBALANCE_STEPS = [
+  { key: 'targets', label: 'Read your targets', tools: ['get_allocation_targets', 'get_category_targets'] },
+  { key: 'holdings', label: 'Read current holdings', tools: ['get_holdings'] },
+  { key: 'nav', label: 'Refresh NAVs if more than a day old', tools: ['refresh_fund_navs'] },
+  { key: 'tax', label: 'Read the tax position', tools: ['get_tax_position'] },
+  { key: 'performance', label: 'Read fund performance', tools: ['get_fund_performance'] },
+  { key: 'report', label: 'Write the rebalancing report', tools: [] },
+]
+
+// Steps after which an untouched NAV step means no refresh was needed
+export const REBALANCE_AFTER_NAV = ['tax', 'performance', 'report']
+
+export const STEP_STATUS = {
+  WAITING: 'waiting',
+  RUNNING: 'running',
+  DONE: 'done',
+  SKIPPED: 'skipped',
+  FAILED: 'failed',
+}
+
+export const STEP_STATUS_LABELS = {
+  waiting: 'Waiting',
+  running: 'In progress',
+  done: 'Done',
+  skipped: 'Skipped',
+  failed: 'Failed',
+}
+
+export const STEP_STATUS_CLASSES = {
+  waiting: 'bg-gray-100 text-gray-500',
+  running: 'bg-blue-100 text-blue-700',
+  done: 'bg-green-100 text-green-700',
+  skipped: 'bg-gray-100 text-gray-500',
+  failed: 'bg-red-100 text-red-700',
+}
+
+export const AGENT_EVENT = {
+  ROUND: 'round',
+  THINKING: 'thinking',
+  TEXT: 'text',
+  TOOL_STARTED: 'tool_started',
+  TOOL_DONE: 'tool_done',
+  REPORT: 'report',
+  ERROR: 'error',
+}
+
+export const THINKING_MAX_CHARS = 6000     // older thinking text is dropped from the panel
+
 export const REBALANCE_TEXT = {
-  RUNNING: 'This takes three to six minutes. The rebalance agent reads your targets and holdings, refreshes NAVs if they are more than a day old, then reviews the tax position and fund performance.',
-  STEPS: 'Agent steps:',
+  RUNNING: 'This takes three to six minutes. You can follow each step below; Stop ends the run.',
   NAV_REFRESHED: 'NAVs were refreshed first.',
   NAV_NOT_REFRESHED: 'NAVs were current, no refresh needed.',
   MODEL: 'Model:',
+  RUN: 'Run Analysis',
+  STOP: 'Stop',
+  STOPPED: 'Stopped. The agent did not finish.',
+  FAILED: 'Analysis failed. Please try again.',
+  PROGRESS_TITLE: 'Agent progress',
+  STEPS_TITLE: 'What the agent did',
+  ELAPSED: 'Elapsed',
+  ROUND: 'Model request',
+  THINKING_TITLE: 'Thinking',
+  THINKING_NONE: 'No thinking text yet. Claude shows a summary of its thinking while it works.',
+  WRITING: 'Writing the report',
+  CHARS: 'characters so far',
+  NAV_CURRENT: 'NAVs were current, no refresh needed.',
+  OTHER_LOOKUPS: 'Other lookups',
 }

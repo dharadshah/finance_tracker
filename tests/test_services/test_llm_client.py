@@ -363,3 +363,55 @@ def test_rebalance_endpoint_returns_the_error_to_the_page(monkeypatch):
     app.include_router(mutual_funds.router)
     r = TestClient(app).post("/api/mf/rebalance?owner=Dhara")
     assert r.status_code == 502 and "credit balance" in r.json()["detail"]
+
+
+def test_rebalance_stream_sends_progress_then_the_report(monkeypatch):
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import mutual_funds
+    from finance_tracker.services import rebalancing_agent
+    from finance_tracker.services.agent_events import AgentEvent
+
+    def fake_run(self, owner, cancel=None, on_event=None):
+        on_event(AgentEvent("round", round=1))
+        on_event(AgentEvent("thinking", text="Reading "))
+        on_event(AgentEvent("thinking", text="targets."))
+        on_event(AgentEvent("tool_started", tool="get_allocation_targets", input={"owner": owner}))
+        on_event(AgentEvent("tool_done", tool="get_allocation_targets", ok=True, summary="Equity 61%"))
+        return "the report"
+
+    monkeypatch.setattr(rebalancing_agent.RebalancingAgent, "generate_report", fake_run)
+    monkeypatch.setattr(mutual_funds, "_report_response",
+                        lambda report, owner: mutual_funds.RebalancingReportResponse(
+                            owner=owner, report_date="2026-11-29", confidence_score=80, executive_summary=report,
+                            key_issues=[], fund_recommendations=[], allocation_actions=[],
+                            advisor_explanation="", warnings=[], total_value=1, total_invested=1, total_pnl=0))
+    app = FastAPI()
+    app.include_router(mutual_funds.router)
+    with TestClient(app).stream("POST", "/api/mf/rebalance/stream?owner=Dhara") as r:
+        assert r.headers["content-type"].startswith("application/x-ndjson")
+        lines = [_json.loads(x) for x in r.iter_lines() if x]
+    kinds = [x["type"] for x in lines]
+    assert kinds[-1] == "report" and lines[-1]["report"]["executive_summary"] == "the report"
+    thinking = "".join(x["text"] for x in lines if x["type"] == "thinking")
+    assert thinking == "Reading targets."
+    assert any(x["type"] == "tool_done" and x["summary"] == "Equity 61%" for x in lines)
+
+
+def test_rebalance_stream_reports_errors_as_a_line(monkeypatch):
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import mutual_funds
+    from finance_tracker.services import rebalancing_agent
+    from finance_tracker.services.advisor_chat_service import AdvisorUnavailableError
+
+    def fail(self, owner, cancel=None, on_event=None):
+        raise AdvisorUnavailableError("credit balance is too low")
+    monkeypatch.setattr(rebalancing_agent.RebalancingAgent, "generate_report", fail)
+    app = FastAPI()
+    app.include_router(mutual_funds.router)
+    with TestClient(app).stream("POST", "/api/mf/rebalance/stream?owner=Dhara") as r:
+        lines = [_json.loads(x) for x in r.iter_lines() if x]
+    assert lines == [{"type": "error", "status": 502, "detail": "credit balance is too low"}]

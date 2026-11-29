@@ -15,6 +15,7 @@ from datetime import date
 
 from finance_tracker.constants.advisor_chat import ChatRole, AdvisorMessages
 from finance_tracker.constants.advisor_tools import ToolName
+from finance_tracker.constants.llm import ANTHROPIC_SUMMARIZED_THINKING
 from finance_tracker.constants.rebalancing import (
     AGENT_MAX_TOOL_ROUNDS,
     ALLOCATION_ACTIONS,
@@ -39,6 +40,7 @@ from finance_tracker.services.advisor_chat_service import (
     tax_placeholders,
 )
 from finance_tracker.services.advisor_tools import ToolRegistry, rebalance_agent_tools
+from finance_tracker.services.agent_events import EventSink
 from finance_tracker.services.cancellation import CancelToken
 from finance_tracker.services.llm_client import (
     LLMCallError,
@@ -158,7 +160,8 @@ class RebalancingAgent:
         self._tools = tools
         self._today = today
 
-    def generate_report(self, owner: str, cancel: CancelToken | None = None) -> RebalancingReport:
+    def generate_report(self, owner: str, cancel: CancelToken | None = None,
+                        on_event: EventSink | None = None) -> RebalancingReport:
         """Raises AdvisorError (setup problem), AdvisorUnavailableError (LLM call failed)
         or RebalanceError (reply unusable), each with a message for the page."""
         client = self._get_client()
@@ -172,7 +175,8 @@ class RebalancingAgent:
         logger.info("Rebalance agent started (owner=%s)", owner)
         try:
             reply = client.complete_with_tools(system, task, tools, max_tokens=REPORT_MAX_TOKENS,
-                                               cancel=cancel, max_rounds=AGENT_MAX_TOOL_ROUNDS)
+                                               cancel=cancel, max_rounds=AGENT_MAX_TOOL_ROUNDS,
+                                               on_event=on_event, thinking=ANTHROPIC_SUMMARIZED_THINKING)
         except LLMCancelled as exc:
             raise AdvisorCancelled(AdvisorMessages.STOPPED) from exc
         except LLMCallError as exc:

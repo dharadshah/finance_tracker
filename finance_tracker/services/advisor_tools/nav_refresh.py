@@ -14,6 +14,7 @@ from finance_tracker.constants.advisor_tools import (
     REFRESH_REQUEST_PATTERNS,
     ToolMessages,
     ToolName,
+    ToolSummaries,
 )
 from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
 from finance_tracker.services.market_data_service import MarketDataService, RefreshSummary
@@ -41,3 +42,7 @@ class RefreshFundNavsTool(AdvisorTool):
             "errors": summary.errors,
             "seconds": summary.seconds,
         }
+
+    def summarize(self, data: dict) -> str:
+        return ToolSummaries.REFRESH.format(count=data["funds_refreshed"], seconds=data["seconds"],
+                                            unmatched=len(data["funds_not_matched"]))

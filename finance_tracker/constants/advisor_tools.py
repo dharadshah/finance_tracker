@@ -190,6 +190,23 @@ def set_fund_category_schema(categories: tuple[str, ...], asset_classes: tuple[s
     }
 
 
+TRAILING_GAP_PTS = 3.0     # a fund this far behind the Nifty 50 per year is counted as trailing
+
+
+class ToolSummaries:
+    """One-line results shown in the agent's progress list."""
+    HOLDINGS         = "{count} funds worth {value}, newest AMFI NAV {nav_date}"
+    FIND             = "'{query}': {count} holding(s), {value}"
+    CATEGORIES       = "{count} categories; largest {top} at {pct:.1f}%"
+    TARGET_ROW       = "{name} {target:g}% (now {current:.1f}%)"
+    TARGETS          = "{rows} ({source})"
+    NO_CATEGORY_TARGETS = "no category targets saved"
+    REFRESH          = "{count} funds refreshed in {seconds:.0f}s, {unmatched} not matched"
+    TAX              = "{fy}: LTCG exemption left {exemption}; tax if everything were sold today {tax}"
+    PERFORMANCE      = "{count} funds; {behind} trail the Nifty 50 by more than {gap:g} points a year"
+    CATEGORY_SET     = "{scheme}: {before} -> {after}"
+
+
 class ToolMessages:
     UNKNOWN_TOOL = "Unknown tool '{name}'."
     BAD_INPUT = "Invalid input for {name}: {error}"

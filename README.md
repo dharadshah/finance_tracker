@@ -201,8 +201,11 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   4. reads the FIFO tax position (`get_tax_position`),
   5. reads fund performance against the Nifty 50 (`get_fund_performance`),
   and then writes a report: fund actions with tax notes, allocation actions and an advisor
-  note. The page lists the steps the agent took. Takes three to six minutes. The rules are
-  in `constants/rebalancing.py`, the agent in `services/rebalancing_agent.py`.
+  note. While it runs the page shows each step (waiting, in progress, done, skipped) with
+  what it found, Claude's summarized thinking, and an elapsed timer; Stop ends the run.
+  Progress comes from `POST /api/mf/rebalance/stream` (one JSON event per line);
+  `POST /api/mf/rebalance` returns only the final report. Takes three to six minutes. The
+  rules are in `constants/rebalancing.py`, the agent in `services/rebalancing_agent.py`.
 - **MF Analysis (advisor chat)**: holdings snapshot, FIFO capital
   gains tax position for the financial year, tax position per fund, and a chat with an
   AI investment adviser that sees all of it. A Stop button cancels an answer in progress.

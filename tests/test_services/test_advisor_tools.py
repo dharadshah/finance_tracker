@@ -539,3 +539,59 @@ def test_rebalance_agent_may_refresh_navs_but_cannot_change_categories():
     from finance_tracker.services.advisor_tools import rebalance_agent_tools
     names = set(rebalance_agent_tools().names())
     assert "refresh_fund_navs" in names and "set_fund_category" not in names
+
+
+# -- progress events -----------------------------------------------------------------
+
+def thinking_delta(t):
+    return NS(type="content_block_delta", delta=NS(type="thinking_delta", thinking=t))
+
+
+def test_tool_loop_reports_progress_and_asks_for_thinking(claude, session_factory, monkeypatch):
+    calls, events = [], []
+    replies = iter([
+        ToolStream([thinking_delta("Need the holdings first. ")], tool_use_message("Kotak Small Cap")),
+        ToolStream([thinking_delta("Kuvera holds it. "), text_delta("Done.")], NS(stop_reason="end_turn", content=[])),
+    ])
+
+    def stream(**kw):
+        calls.append(kw)
+        return next(replies)
+
+    monkeypatch.setattr(claude._client.messages, "stream", stream)
+    tools = ToolRegistry([FindFundHoldingsTool(session_factory, today=lambda: TODAY)])
+    thinking = {"type": "adaptive", "display": "summarized"}
+    claude.complete_with_tools("sys", [{"role": "user", "content": "q"}], tools, max_tokens=4000,
+                               on_event=events.append, thinking=thinking)
+    assert calls[0]["thinking"] == thinking
+    kinds = [e.type for e in events]
+    assert kinds == ["round", "thinking", "tool_started", "tool_done", "round", "thinking", "text"]
+    done = events[3]
+    assert done.tool == "find_fund_holdings" and done.ok and "2 holding(s)" in done.summary
+    assert events[2].input == {"fund_name": "Kotak Small Cap"}
+
+
+def test_a_failing_progress_listener_does_not_stop_the_run(claude, session_factory, monkeypatch):
+    monkeypatch.setattr(claude._client.messages, "stream",
+                        lambda **kw: ToolStream([text_delta("ok")], NS(stop_reason="end_turn", content=[])))
+
+    def broken(event):
+        raise RuntimeError("display crashed")
+    reply = claude.complete_with_tools("sys", [{"role": "user", "content": "q"}],
+                                       ToolRegistry([FindFundHoldingsTool(session_factory)]), max_tokens=100,
+                                       on_event=broken)
+    assert reply.text == "ok"
+
+
+def test_tool_summaries_are_one_readable_line(session_factory):
+    from finance_tracker.services.advisor_tools import (
+        GetAllocationTargetsTool, GetCategoryTargetsTool, GetHoldingsTool, RefreshFundNavsTool)
+    from finance_tracker.services.market_data_service import RefreshSummary
+    reg = ToolRegistry([GetHoldingsTool(session_factory, today=lambda: TODAY),
+                        GetAllocationTargetsTool(session_factory, today=lambda: TODAY),
+                        GetCategoryTargetsTool(session_factory, today=lambda: TODAY),
+                        RefreshFundNavsTool(refresh=lambda: RefreshSummary(funds_verified=36, seconds=51.6))])
+    assert reg.execute("get_holdings", {"owner": "Dhara"}).summary.startswith("3 funds worth Rs ")
+    assert "Equity 61% (now 100.0%)" in reg.execute("get_allocation_targets", {"owner": "Dhara"}).summary
+    assert reg.execute("get_category_targets", {"owner": "Dhara"}).summary == "no category targets saved"
+    assert reg.execute("refresh_fund_navs", {}).summary == "36 funds refreshed in 52s, 0 not matched"

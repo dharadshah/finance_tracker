@@ -20,8 +20,10 @@ from finance_tracker.constants.advisor_tools import (
     GET_FUND_PERFORMANCE_SCHEMA,
     GET_TAX_POSITION_DESCRIPTION,
     GET_TAX_POSITION_SCHEMA,
+    TRAILING_GAP_PTS,
     ToolMessages,
     ToolName,
+    ToolSummaries,
 )
 from finance_tracker.constants.portfolio_analysis import Benchmark
 from finance_tracker.constants.tax_rules import (
@@ -33,7 +35,7 @@ from finance_tracker.constants.tax_rules import (
     TaxClass,
 )
 from finance_tracker.database import get_session
-from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError
+from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolError, rupees
 from finance_tracker.services.portfolio_analytics import AssetType, PortfolioAnalysisService
 from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
 from finance_tracker.services.tax_lot_calculator import GainBuckets, TaxEstimate, TaxLotCalculator
@@ -139,6 +141,11 @@ class GetTaxPositionTool(AdvisorTool):
             "warnings": tax.warnings,
         }
 
+    def summarize(self, data: dict) -> str:
+        return ToolSummaries.TAX.format(fy=data["financial_year"],
+                                        exemption=rupees(data["equity_ltcg_exemption_remaining"]),
+                                        tax=rupees(data["tax_if_all_sold_today"]["total"]))
+
 
 class GetFundPerformanceTool(AdvisorTool):
     name = ToolName.GET_FUND_PERFORMANCE
@@ -196,3 +203,7 @@ class GetFundPerformanceTool(AdvisorTool):
             ],
             "observations": page.get("observations", []),
         }
+
+    def summarize(self, data: dict) -> str:
+        behind = [f for f in data["funds"] if f["gap_pts"] is not None and f["gap_pts"] < -TRAILING_GAP_PTS]
+        return ToolSummaries.PERFORMANCE.format(count=len(data["funds"]), behind=len(behind), gap=TRAILING_GAP_PTS)
