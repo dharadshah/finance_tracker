@@ -98,7 +98,7 @@ class AdvisorReply:
     truncated:    bool = False
 
 
-def _tax_placeholders() -> dict:
+def tax_placeholders() -> dict:
     return {
         "equity_ltcg": f"{EQUITY_LTCG_RATE * 100:.1f}",
         "equity_stcg": f"{EQUITY_STCG_RATE * 100:.0f}",
@@ -151,7 +151,7 @@ class BaseAdvisorChat:
         self._check(cancel)          # building the context takes a moment; skip the LLM if stopped
         if context is None:
             raise AdvisorError(self.NO_HOLDINGS_MESSAGE.format(owner=owner))
-        system = self.PROMPT.format(owner=owner, context=context, **_tax_placeholders())
+        system = self.PROMPT.format(owner=owner, context=context, **tax_placeholders())
         reply = self._call_llm(system, messages, cancel, tools, max_tokens)
         return AdvisorReply(reply=reply.text, model=reply.model, generated_at=datetime.now(),
                             tools_used=list(reply.tools_used), truncated=reply.truncated)

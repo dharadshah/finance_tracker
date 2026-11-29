@@ -186,35 +186,39 @@ def test_advisor_drops_leading_assistant_turns(monkeypatch):
     assert seen["messages"][0]["role"] == "user"
 
 
-def test_rebalancing_report_comes_from_the_mf_advisor_with_read_only_tools():
+def test_rebalance_agent_gets_its_tools_and_the_step_order():
     from datetime import date
-    from finance_tracker.services.advisor_chat_service import AdvisorChatService
-    from finance_tracker.services.advisor_tools import mf_advisor_tools
+    from finance_tracker.services.advisor_tools import rebalance_agent_tools
     from finance_tracker.services.llm_client import LLMReply
-    from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
     from finance_tracker.services.rebalancing_agent import RebalancingAgent
 
     seen = {}
 
     class Client:
-        def complete_with_tools(self, system, messages, tools, max_tokens, **kw):
-            seen.update(system=system, task=messages[0]["content"], tools=tools.names(), max_tokens=max_tokens)
-            return LLMReply('Here it is:\n```json\n{"confidence_score": 80, "executive_summary": "ok"}\n```', "m")
+        supports_tools = True
 
-    class Advisor(AdvisorChatService):
-        def build_context(self, owner, benchmark=None):
-            return "HOLDINGS ..."
+        def complete_with_tools(self, system, messages, tools, max_tokens, cancel=None, max_rounds=6, **kw):
+            seen.update(system=system, task=messages[0]["content"], tools=tools.names(),
+                        max_tokens=max_tokens, max_rounds=max_rounds)
+            return LLMReply('Here it is:\n```json\n{"confidence_score": 80, "executive_summary": "ok"}\n```',
+                            "claude-sonnet-5-5",
+                            tools_used=["get_allocation_targets", "get_category_targets", "get_holdings",
+                                        "refresh_fund_navs", "get_holdings", "get_tax_position",
+                                        "get_fund_performance"])
 
-    analysis = PortfolioAnalysis(owner="Dhara", analysis_date=date.today(), total_value=0, total_invested=0,
-                                 total_pnl=0, holdings=[], asset_allocation=None, problem_funds=[],
-                                 overlaps=[], sector_concentration=[], tax_estimates=[])
-    report = RebalancingAgent(Advisor(client=Client(), tools=mf_advisor_tools())).generate_report(analysis)
+    agent = RebalancingAgent(client=Client(), tools=rebalance_agent_tools(), today=lambda: date(2026, 11, 29))
+    report = agent.generate_report("Dhara")
     assert report.confidence_score == 80 and report.executive_summary == "ok"
-    assert "HOLDINGS ..." in seen["system"] and "SEBI" in seen["system"]    # the advisor's prompt and context
-    assert "set_fund_category" not in seen["tools"] and "refresh_fund_navs" not in seen["tools"]
-    assert "get_holdings" in seen["tools"]
-    assert seen["max_tokens"] >= 12000
-
+    assert report.nav_refreshed and report.agent_steps[0] == "get_allocation_targets"
+    assert {"get_allocation_targets", "get_category_targets", "get_holdings", "refresh_fund_navs",
+            "get_tax_position", "get_fund_performance"} <= set(seen["tools"])
+    assert "set_fund_category" not in seen["tools"]
+    s = seen["system"]
+    assert "Today is 2026-11-29" in s and "more than 1 day(s)" in s
+    assert s.index("get_allocation_targets") < s.index("get_holdings") < s.index("refresh_fund_navs") \
+        < s.index("get_tax_position") < s.index("get_fund_performance")
+    assert "{" in s and "{{" not in s                      # JSON schema rendered with single braces
+    assert seen["max_tokens"] >= 32000 and seen["max_rounds"] >= 10
 
 
 # ── Stop ──────────────────────────────────────────────────────────────────────
@@ -297,29 +301,18 @@ def test_stop_endpoint_ends_a_running_chat(monkeypatch):
 
 # ── Rebalance report: tolerant parsing and clear errors ───────────────────────
 
-def _analysis():
+def _agent(text, truncated=False, tools_used=("get_holdings",), supports_tools=True):
     from datetime import date
-    from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
-    return PortfolioAnalysis(owner="Dhara", analysis_date=date.today(), total_value=0, total_invested=0,
-                             total_pnl=0, holdings=[], asset_allocation=None, problem_funds=[],
-                             overlaps=[], sector_concentration=[], tax_estimates=[])
-
-
-def _agent(text, truncated=False):
-    from finance_tracker.services.advisor_chat_service import AdvisorChatService
     from finance_tracker.services.advisor_tools import ToolRegistry
     from finance_tracker.services.llm_client import LLMReply
     from finance_tracker.services.rebalancing_agent import RebalancingAgent
 
     class Client:
-        def complete(self, system, messages, max_tokens, **kw):
-            return LLMReply(text, "m", truncated=truncated)
+        def complete_with_tools(self, *a, **kw):
+            return LLMReply(text, "m", tools_used=list(tools_used), truncated=truncated)
 
-    class Advisor(AdvisorChatService):
-        def build_context(self, owner, benchmark=None):
-            return "ctx"
-
-    return RebalancingAgent(Advisor(client=Client(), tools=ToolRegistry([])))
+    Client.supports_tools = supports_tools
+    return RebalancingAgent(client=Client(), tools=ToolRegistry([]), today=lambda: date(2026, 11, 29))
 
 
 def test_rebalance_report_accepts_messy_json():
@@ -333,7 +326,7 @@ def test_rebalance_report_accepts_messy_json():
            "allocation_actions": [{"asset_class": "Equity", "current_pct": "90.2%", "target_pct": 80,
                                    "gap_pct": None, "action": "Decrease", "how": "Move to debt"}],
            "advisor_explanation": "Para one.\n\nPara two."}
-    report = _agent("Sure, here is the report:\n" + json.dumps(raw))._parse_response(raw, _analysis())
+    report = _agent("Sure, here is the report:\n" + json.dumps(raw))._parse_response(raw, "Dhara")
     assert report.confidence_score == 85 and report.key_issues == ["Overlap", "Small caps 25%"]
     rec = report.fund_recommendations[0]
     assert (rec.action, rec.folio, rec.reason, rec.urgency, rec.tax_note) == ("EXIT", "501761028124", "", "high", None)
@@ -344,23 +337,25 @@ def test_rebalance_report_accepts_messy_json():
 def test_rebalance_report_errors_say_why():
     from finance_tracker.services.rebalancing_agent import RebalanceError
     with pytest.raises(RebalanceError, match="cut off"):
-        _agent('{"confidence_score": 80', truncated=True).generate_report(_analysis())
+        _agent('{"confidence_score": 80', truncated=True).generate_report("Dhara")
     with pytest.raises(RebalanceError, match="did not contain a JSON"):
-        _agent("I cannot do that.").generate_report(_analysis())
+        _agent("I cannot do that.").generate_report("Dhara")
     with pytest.raises(RebalanceError, match="could not be read"):
-        _agent('{"confidence_score": 80, "key_issues": [}').generate_report(_analysis())
+        _agent('{"confidence_score": 80, "key_issues": [}').generate_report("Dhara")
+    with pytest.raises(RebalanceError, match="without reading the portfolio"):
+        _agent('{"confidence_score": 80}', tools_used=()).generate_report("Dhara")
+    with pytest.raises(RebalanceError, match="call tools"):
+        _agent('{"confidence_score": 80}', supports_tools=False).generate_report("Dhara")
 
 
 def test_rebalance_endpoint_returns_the_error_to_the_page(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from finance_tracker.api.routers import mutual_funds
-    from finance_tracker.services import portfolio_analyzer, rebalancing_agent
+    from finance_tracker.services import rebalancing_agent
     from finance_tracker.services.advisor_chat_service import AdvisorUnavailableError
 
-    monkeypatch.setattr(portfolio_analyzer.PortfolioAnalyzer, "analyze", lambda self, owner: _analysis())
-
-    def fail(self, analysis):
+    def fail(self, owner, cancel=None):
         raise AdvisorUnavailableError("The advisor could not answer right now: credit balance is too low")
     monkeypatch.setattr(rebalancing_agent.RebalancingAgent, "generate_report", fail)
 

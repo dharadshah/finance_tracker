@@ -1,29 +1,52 @@
 """
-Rebalance page report, written by the same mutual fund advisor as the MF Analysis
-chat (AdvisorChatService): same model, prompt, portfolio context and read-only
-tools. Only the task differs: produce a structured JSON report.
+Rebalance agent for the Rebalance page. It starts with no portfolio data and
+calls its tools in order: targets (asset classes and buckets inside equity),
+holdings, a NAV refresh when the NAVs are more than a day old, the FIFO tax
+position and fund performance. It then writes a JSON report, parsed here with
+tolerant field readers for the page.
 """
 
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
+from finance_tracker.constants.advisor_chat import ChatRole, AdvisorMessages
+from finance_tracker.constants.advisor_tools import ToolName
 from finance_tracker.constants.rebalancing import (
+    AGENT_MAX_TOOL_ROUNDS,
     ALLOCATION_ACTIONS,
+    NAV_MAX_AGE_DAYS,
+    REBALANCE_AGENT_PROMPT,
+    REBALANCE_AGENT_RULES,
+    REBALANCE_AGENT_SCHEMA,
+    REBALANCE_AGENT_TASK,
     DEFAULT_ALLOCATION_ACTION,
     DEFAULT_CONFIDENCE,
     DEFAULT_FUND_ACTION,
     DEFAULT_URGENCY,
     FUND_ACTIONS,
-    REBALANCE_TASK,
     REPORT_MAX_TOKENS,
     URGENCIES,
     RebalanceMessages,
 )
-from finance_tracker.services.advisor_chat_service import AdvisorChatService
-from finance_tracker.services.portfolio_analyzer import PortfolioAnalysis
+from finance_tracker.services.advisor_chat_service import (
+    AdvisorCancelled,
+    AdvisorError,
+    AdvisorUnavailableError,
+    tax_placeholders,
+)
+from finance_tracker.services.advisor_tools import ToolRegistry, rebalance_agent_tools
+from finance_tracker.services.cancellation import CancelToken
+from finance_tracker.services.llm_client import (
+    LLMCallError,
+    LLMCancelled,
+    LLMClient,
+    LLMConfigError,
+    get_llm_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +87,9 @@ class RebalancingReport:
     allocation_actions:  list[AllocationAction]
     advisor_explanation: str         # full narrative
     warnings:            list[str] = field(default_factory=list)
+    agent_steps:         list[str] = field(default_factory=list)   # tools called, in order
+    nav_refreshed:       bool = False
+    model:               str = ""
 
 
 # ------------------------------------------------------------------
@@ -123,24 +149,56 @@ def _list(value) -> list:
 
 
 class RebalancingAgent:
+    """Tool-calling agent: it gathers targets, holdings, NAVs, tax and performance through
+    its tools (rebalance_agent_tools) and writes the report from what they return."""
 
-    def __init__(self, advisor: AdvisorChatService | None = None):
-        self._advisor = advisor
+    def __init__(self, client: LLMClient | None = None, tools: ToolRegistry | None = None,
+                 today: Callable[[], date] = date.today):
+        self._client = client
+        self._tools = tools
+        self._today = today
 
-    def generate_report(self, analysis: PortfolioAnalysis) -> RebalancingReport:
+    def generate_report(self, owner: str, cancel: CancelToken | None = None) -> RebalancingReport:
         """Raises AdvisorError (setup problem), AdvisorUnavailableError (LLM call failed)
         or RebalanceError (reply unusable), each with a message for the page."""
-        logger.info("Asking the MF advisor for a rebalancing report (owner=%s)", analysis.owner)
-        advisor = self._advisor or AdvisorChatService()
-        reply = advisor.run_task(analysis.owner, REBALANCE_TASK, max_tokens=REPORT_MAX_TOKENS)
+        client = self._get_client()
+        if not client.supports_tools:
+            raise RebalanceError(RebalanceMessages.NO_TOOLS)
+        tools = self._tools if self._tools is not None else rebalance_agent_tools()
+        system = (REBALANCE_AGENT_PROMPT + REBALANCE_AGENT_SCHEMA + REBALANCE_AGENT_RULES).format(
+            owner=owner, today=self._today().isoformat(), max_age=NAV_MAX_AGE_DAYS, **tax_placeholders())
+        task = [{"role": ChatRole.USER, "content": REBALANCE_AGENT_TASK.format(owner=owner)}]
+
+        logger.info("Rebalance agent started (owner=%s)", owner)
+        try:
+            reply = client.complete_with_tools(system, task, tools, max_tokens=REPORT_MAX_TOKENS,
+                                               cancel=cancel, max_rounds=AGENT_MAX_TOOL_ROUNDS)
+        except LLMCancelled as exc:
+            raise AdvisorCancelled(AdvisorMessages.STOPPED) from exc
+        except LLMCallError as exc:
+            raise AdvisorUnavailableError(AdvisorMessages.LLM_FAILED.format(error=exc)) from exc
         if reply.truncated:
             raise RebalanceError(RebalanceMessages.CUT_OFF.format(limit=REPORT_MAX_TOKENS))
-        report = self._parse_response(parse_report_json(reply.reply), analysis)
-        logger.info("Rebalancing report ready: %d fund actions, tools used %s",
-                    len(report.fund_recommendations), reply.tools_used)
+        if not reply.tools_used:
+            raise RebalanceError(RebalanceMessages.NO_TOOL_CALLS)
+
+        report = self._parse_response(parse_report_json(reply.text), owner)
+        report.agent_steps = list(reply.tools_used)
+        report.nav_refreshed = ToolName.REFRESH_FUND_NAVS in reply.tools_used
+        report.model = reply.model
+        logger.info("Rebalance agent done: steps %s, %d fund actions", report.agent_steps,
+                    len(report.fund_recommendations))
         return report
 
-    def _parse_response(self, raw: dict, analysis: PortfolioAnalysis) -> RebalancingReport:
+    def _get_client(self) -> LLMClient:
+        if self._client is None:
+            try:
+                self._client = get_llm_client()
+            except LLMConfigError as exc:
+                raise AdvisorError(str(exc)) from exc
+        return self._client
+
+    def _parse_response(self, raw: dict, owner: str) -> RebalancingReport:
         fund_recs = [
             FundRecommendation(
                 action=_choice(r.get("action"), FUND_ACTIONS, DEFAULT_FUND_ACTION),
@@ -167,8 +225,8 @@ class RebalancingAgent:
         ]
         confidence = int(round(_number(raw.get("confidence_score"), DEFAULT_CONFIDENCE)))
         return RebalancingReport(
-            owner=analysis.owner,
-            report_date=date.today(),
+            owner=owner,
+            report_date=self._today(),
             confidence_score=max(0, min(100, confidence)),
             executive_summary=_text(raw.get("executive_summary")),
             key_issues=[t for t in (_text(i) for i in _list(raw.get("key_issues"))) if t],

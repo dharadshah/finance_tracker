@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from pydantic import BaseModel
 from datetime import date
 from decimal import Decimal
@@ -18,6 +18,9 @@ from finance_tracker.services.xirr import xirr as calculate_xirr
 from finance_tracker.constants.advisor_tools import NavSource
 from finance_tracker.services.fund_categories import FundCategoryResolver
 from finance_tracker.services.fund_navs import FundNavResolver
+from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
+from finance_tracker.api.cancellable import run_cancellable
+from finance_tracker.constants.advisor_chat import STOPPED_STATUS_CODE
 from finance_tracker.services.market_data_service import MarketDataService
 
 
@@ -426,6 +429,9 @@ class RebalancingReportResponse(BaseModel):
     total_value:          float
     total_invested:       float
     total_pnl:            float
+    agent_steps:          list[str] = []     # tools the agent called, in order
+    nav_refreshed:        bool = False
+    model:                str = ""
 
 @router.post("/metadata/refresh", response_model=FundMetadataRefreshSummary)
 def refresh_fund_metadata():
@@ -465,26 +471,31 @@ def list_fund_metadata():
         ]
 
 @router.post("/rebalance", response_model=RebalancingReportResponse)
-def run_rebalancing_analysis(owner: str = "Dhara"):
+async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
     """
-    Runs the full rebalancing pipeline:
-    1. Portfolio analysis (Phase 3)
-    2. LLM agent (Phase 4; provider from LLM_PROVIDER)
-    Returns structured recommendations with advisor explanation.
+    Runs the rebalance agent: it fetches targets, holdings, refreshes NAVs when they
+    are more than a day old, reads the tax position and fund performance through its
+    tools, and returns a structured report. Takes a few minutes. Leaving the page
+    stops the agent.
     """
-    from finance_tracker.services.portfolio_analyzer import PortfolioAnalyzer
-    from finance_tracker.services.advisor_chat_service import AdvisorError, AdvisorUnavailableError
+    from finance_tracker.services.advisor_chat_service import (
+        AdvisorCancelled, AdvisorError, AdvisorUnavailableError)
     from finance_tracker.services.rebalancing_agent import RebalanceError, RebalancingAgent
 
-    analyzer = PortfolioAnalyzer()
-    analysis = analyzer.analyze(owner)
-
     try:
-        report = RebalancingAgent().generate_report(analysis)
+        report = await run_cancellable(http_request, None,
+                                       lambda token: RebalancingAgent().generate_report(owner, token))
     except AdvisorError as exc:                       # setup: no key, no holdings
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except AdvisorCancelled as exc:
+        raise HTTPException(status_code=STOPPED_STATUS_CODE, detail=str(exc)) from exc
     except (AdvisorUnavailableError, RebalanceError) as exc:   # LLM call failed or reply unusable
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    with get_session() as session:                    # totals after any NAV refresh
+        rows = PortfolioHoldingsReader(session).load(owner)
+    total_value = sum(r.current_value for r in rows)
+    total_invested = sum(r.invested for r in rows)
 
     return RebalancingReportResponse(
         owner=report.owner,
@@ -517,7 +528,10 @@ def run_rebalancing_analysis(owner: str = "Dhara"):
         ],
         advisor_explanation=report.advisor_explanation,
         warnings=report.warnings,
-        total_value=analysis.total_value,
-        total_invested=analysis.total_invested,
-        total_pnl=analysis.total_pnl,
+        total_value=total_value,
+        total_invested=total_invested,
+        total_pnl=total_value - total_invested,
+        agent_steps=report.agent_steps,
+        nav_refreshed=report.nav_refreshed,
+        model=report.model,
     )

@@ -42,6 +42,8 @@ class ToolName:
     LIST_CATEGORIES    = "list_fund_categories"
     GET_TARGETS        = "get_allocation_targets"
     GET_CATEGORY_TARGETS = "get_category_targets"
+    GET_TAX_POSITION   = "get_tax_position"
+    GET_FUND_PERFORMANCE = "get_fund_performance"
 
 
 # Tools that change data are offered to the model only when the user's latest
@@ -135,6 +137,27 @@ GET_CATEGORY_TARGETS_SCHEMA = {
     "required": ["owner"],
 }
 
+GET_TAX_POSITION_DESCRIPTION = (
+    "Capital gains tax position from FIFO tax lots, before cess and surcharge: the financial "
+    "year, gains already realised this year by tax bucket and the tax on them, the equity LTCG "
+    "exemption still unused, the tax if everything were sold today, and per fund: tax class, "
+    "long-term and short-term units and gains, slab-rate units, the next date more units turn "
+    "long term, and units bought before Feb 2018 (grandfathered). Use it before suggesting any sale."
+)
+GET_TAX_POSITION_SCHEMA = {
+    "type": "object",
+    "properties": {"owner": {"type": "string", "description": "Owner name, e.g. 'Dhara'."}},
+    "required": ["owner"],
+}
+
+GET_FUND_PERFORMANCE_DESCRIPTION = (
+    "How each fund has performed, from the MF Portfolio Analysis page: annualized return on the "
+    "units still held, what the Nifty 50 would have returned on the same purchase dates, the gap, "
+    "years held, recent moves (1 month, 3 months, 1 year ...), plus portfolio XIRR against the "
+    "Nifty 50 and categories that trail it. Use it to judge which funds to keep, trim or exit."
+)
+GET_FUND_PERFORMANCE_SCHEMA = GET_TAX_POSITION_SCHEMA
+
 GET_TARGETS_SCHEMA = {
     "type": "object",
     "properties": {"owner": {"type": "string", "description": "Owner name, e.g. 'Dhara'."}},
@@ -184,6 +207,8 @@ class ToolMessages:
     REFRESH_FAILED = "NAV refresh failed: {error}"
     NO_HOLDINGS = "No mutual fund holdings found{scope}."
     NO_PROFILE = "No risk profile saved for {owner}; save one with POST /api/profile."
+    OWNER_REQUIRED = "owner is required."
+    NO_PERFORMANCE = "No performance data for {owner}: {error}"
     TOO_MANY_ROUNDS = (
         "Tool limit reached for this answer. Answer now with the information you already have."
     )

@@ -52,6 +52,8 @@ export const ADVISOR_TOOL_LABELS = {
   list_fund_categories: 'read fund categories',
   get_allocation_targets: 'read allocation targets',
   get_category_targets: 'read category targets',
+  get_tax_position: 'read the tax position',
+  get_fund_performance: 'read fund performance',
   set_fund_category: 'changed a fund category',
   refresh_fund_navs: 'refreshed mutual fund NAVs',
 }

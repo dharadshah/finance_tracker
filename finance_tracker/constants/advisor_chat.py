@@ -38,6 +38,28 @@ class ChatRole:
     ALLOWED_FROM_CLIENT = (USER, ASSISTANT)
 
 
+# Capital gains rules for mutual funds, shared by the advisor chat and the
+# rebalance agent. Placeholders: equity_ltcg, exemption, equity_stcg,
+# non_equity_ltcg, slab.
+CAPITAL_GAINS_RULES = (
+    "Indian capital gains rules to apply (sales from 23 July 2024 onwards):\n"
+    "- Equity funds (more than 65% Indian equity): long term after 12 months, "
+    "LTCG taxed at {equity_ltcg}% on gains above Rs {exemption} per "
+    "financial year (the exemption is shared across all equity LTCG in the year, "
+    "not per fund). STCG taxed at {equity_stcg}%.\n"
+    "- Equity units bought before 1 Feb 2018 use grandfathered cost (higher of "
+    "actual cost and NAV on 31 Jan 2018), so the gains shown for them are overstated.\n"
+    "- Debt funds bought on or after 1 Apr 2023: all gains at slab rate, no "
+    "long-term benefit. Debt bought before 1 Apr 2023: long term after 24 months "
+    "at {non_equity_ltcg}%, otherwise slab rate.\n"
+    "- Gold, international and other non-equity funds: long term after 24 months "
+    "at {non_equity_ltcg}%, otherwise slab rate.\n"
+    "- Slab-rate figures in the context assume {slab}%. Say this is an assumption "
+    "when you use them.\n"
+    "- Switching between funds, even within the same AMC, is a sale and is taxed.\n\n"
+)
+
+
 ADVISOR_SYSTEM_PROMPT = (
     "You are a fee-only, SEBI-registered investment adviser in India. You are "
     "advising {owner}, using the portfolio data in the PORTFOLIO CONTEXT block "
@@ -76,21 +98,7 @@ ADVISOR_SYSTEM_PROMPT = (
     "- Remind the investor to verify tax figures with a chartered accountant "
     "before acting on a large redemption. Do this once per answer at most, in "
     "one short sentence.\n\n"
-    "Indian capital gains rules to apply (sales from 23 July 2024 onwards):\n"
-    "- Equity funds (more than 65% Indian equity): long term after 12 months, "
-    "LTCG taxed at {equity_ltcg}% on gains above Rs {exemption} per "
-    "financial year (the exemption is shared across all equity LTCG in the year, "
-    "not per fund). STCG taxed at {equity_stcg}%.\n"
-    "- Equity units bought before 1 Feb 2018 use grandfathered cost (higher of "
-    "actual cost and NAV on 31 Jan 2018), so the gains shown for them are overstated.\n"
-    "- Debt funds bought on or after 1 Apr 2023: all gains at slab rate, no "
-    "long-term benefit. Debt bought before 1 Apr 2023: long term after 24 months "
-    "at {non_equity_ltcg}%, otherwise slab rate.\n"
-    "- Gold, international and other non-equity funds: long term after 24 months "
-    "at {non_equity_ltcg}%, otherwise slab rate.\n"
-    "- Slab-rate figures in the context assume {slab}%. Say this is an assumption "
-    "when you use them.\n"
-    "- Switching between funds, even within the same AMC, is a sale and is taxed.\n\n"
+    + CAPITAL_GAINS_RULES +
     "Formatting: plain text only. Short paragraphs, lists starting with '- ' or "
     "'1. '. No markdown tables, no headings with '#', no bold markers, no emojis.\n\n"
     "=== PORTFOLIO CONTEXT ===\n{context}\n=== END CONTEXT ==="

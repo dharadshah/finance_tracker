@@ -291,7 +291,7 @@ def test_set_fund_category_rejects_unclear_requests(session_factory):
 # -- data-changing tools are offered only when asked --------------------------------
 
 READ_TOOLS = {"get_holdings", "find_fund_holdings", "list_fund_categories", "get_allocation_targets",
-              "get_category_targets"}
+              "get_category_targets", "get_tax_position", "get_fund_performance"}
 
 
 @pytest.mark.parametrize("message, extra", [
@@ -481,3 +481,61 @@ def test_agreed_category_targets_are_seeded_once(session_factory):
     with session_factory() as s:
         assert seed_category_targets(s)["Dhara"] is None            # user's own targets kept
         assert load_category_targets(s, "Dhara")["Small Cap"] == 20
+
+
+# -- tax position and fund performance ------------------------------------------------
+
+def test_tax_position_uses_the_shared_navs_and_reports_lots(session_factory):
+    from finance_tracker.services.advisor_tools import GetTaxPositionTool
+    from finance_tracker.services.tax_lot_calculator import (
+        GainBuckets, HoldingTaxPosition, PortfolioTaxSummary, TaxEstimate)
+    seen = {}
+
+    class Calc:
+        def calculate(self, nav_by_holding, as_of=None):
+            seen["navs"] = nav_by_holding
+            zero = TaxEstimate(0, 0, 0, 0, 0)
+            pos = HoldingTaxPosition(scheme_name=KOTAK, folio_number="9038387/25", tax_class="equity",
+                                     tax_class_assumed=False, current_nav=300, units=225.082, cost=48000,
+                                     current_value=67524.6, lt_units=200, lt_gain=17000, st_units=25.082,
+                                     st_gain=2500, next_long_term_date=date(2027, 1, 5), next_long_term_units=25.082)
+            return PortfolioTaxSummary(as_of=as_of, financial_year="FY 2026-27", financial_year_start=date(2026, 4, 1),
+                                       positions=[pos], realised_this_fy=[], realised=GainBuckets(equity_ltcg=40000),
+                                       realised_tax=zero, exemption_remaining=85000, unrealised=GainBuckets(),
+                                       tax_if_all_sold=zero)
+
+    data = GetTaxPositionTool(session_factory, today=lambda: TODAY, calculator=Calc()).run({"owner": "Dhara"})
+    assert seen["navs"][("9038387/25", KOTAK)] == 300                  # NAV from the shared lookup
+    assert data["equity_ltcg_exemption_remaining"] == 85000 and data["financial_year"] == "FY 2026-27"
+    p = data["positions"][0]
+    assert p["portfolio"] == "Kuvera Portfolio" and p["long_term_units"] == 200
+    assert p["next_long_term_date"] == "2027-01-05" and p["tax_class"] == "Equity"
+    assert data["rules"]["equity_ltcg_rate_pct"] == 12.5
+
+
+def test_fund_performance_compares_each_fund_with_the_nifty():
+    from finance_tracker.services.advisor_tools import GetFundPerformanceTool, ToolRegistry
+
+    class Analysis:
+        def analyze(self, asset, owner, benchmark):
+            return {"as_of": "2026-11-29", "benchmark": {"label": "Nifty 50 TRI", "last_date": "2026-11-27"},
+                    "summary": {"xirr": 12.4, "bench_xirr": 13.1, "value": 100, "invested": 80},
+                    "holdings": [{"name": KOTAK, "category": "Small Cap", "house": "Kotak", "value": 72000,
+                                  "weight_pct": 0.9, "years_held": 3.2, "annualized": 18.5, "bench": 14.0,
+                                  "changes": {"1 Month": -2.1, "1 Year": 9.0}, "stale": False}],
+                    "category_gaps": [{"category": "Small Cap", "funds": 6, "behind": 1, "value_pct": 17.2,
+                                       "weighted_gap": 2.3}],
+                    "observations": ["Six small cap funds overlap."]}
+
+    data = GetFundPerformanceTool(Analysis()).run({"owner": "Dhara"})
+    f = data["funds"][0]
+    assert f["gap_pts"] == 4.5 and f["moves_pct"] == {"1 Month": -2.1, "1 Year": 9.0}
+    assert data["portfolio"]["nifty50_same_cash_flows_pct"] == 13.1
+    assert data["categories_vs_nifty"][0]["funds_behind_nifty"] == 1
+    assert ToolRegistry([GetFundPerformanceTool(Analysis())]).execute("get_fund_performance", {}).is_error
+
+
+def test_rebalance_agent_may_refresh_navs_but_cannot_change_categories():
+    from finance_tracker.services.advisor_tools import rebalance_agent_tools
+    names = set(rebalance_agent_tools().names())
+    assert "refresh_fund_navs" in names and "set_fund_category" not in names

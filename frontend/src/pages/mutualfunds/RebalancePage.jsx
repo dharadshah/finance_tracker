@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useOwner } from '../../context/owner'
 import axios from 'axios'
+import { ADVISOR_TOOL_LABELS } from '../../constants/advisor'
+import { REBALANCE_TEXT } from '../../constants/mutualFunds'
 
 const fmt = (n) =>
   `Rs.${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
@@ -72,12 +74,20 @@ export default function RebalancePage() {
       {loading && (
         <div className="bg-white rounded-xl border border-gray-200 p-12 text-center">
           <div className="text-gray-500 text-sm mb-2">Running portfolio analysis...</div>
-          <div className="text-gray-400 text-xs">This takes one to three minutes. The MF advisor is reviewing every fund, its tax lots and your targets.</div>
+          <div className="text-gray-400 text-xs">{REBALANCE_TEXT.RUNNING}</div>
         </div>
       )}
 
       {report && (
         <>
+          {report.agent_steps?.length > 0 && (
+            <div className="mb-4 text-xs text-gray-500">
+              {REBALANCE_TEXT.STEPS}{' '}
+              {report.agent_steps.map((t) => ADVISOR_TOOL_LABELS[t] || t).join(', ')}.
+              {' '}{report.nav_refreshed ? REBALANCE_TEXT.NAV_REFRESHED : REBALANCE_TEXT.NAV_NOT_REFRESHED}
+              {report.model && <span> {REBALANCE_TEXT.MODEL} {report.model}.</span>}
+            </div>
+          )}
           <div className="grid grid-cols-4 gap-4 mb-6">
             <div className="bg-white rounded-xl border border-gray-200 p-4">
               <div className="text-xs text-gray-500 mb-1">Portfolio Value</div>

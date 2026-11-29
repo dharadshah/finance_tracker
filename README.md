@@ -194,10 +194,15 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **NAV refresh** (Refresh NAV button): updates the verified AMFI NAVs that the Mutual
   Funds, MF Analysis and advisor pages all use (about a minute), then the older NAV table.
 - **Fund metadata**: AMFI code, fund house, category and asset class from mfapi.in.
-- **Rebalance**: portfolio analyzer (allocation vs target, overlaps, sector concentration,
-  tax) plus an AI report with fund actions, allocation plan and advisor note. The report is
-  written by the same MF advisor as the chat (same prompt, portfolio context and read-only
-  tools), asked for a JSON report.
+- **Rebalance** (agent): Run Analysis starts a tool-calling agent (Anthropic only) that
+  1. reads the targets (`get_allocation_targets`, `get_category_targets`),
+  2. reads the holdings (`get_holdings`),
+  3. refreshes NAVs (`refresh_fund_navs`) when the newest AMFI NAV is more than a day old,
+  4. reads the FIFO tax position (`get_tax_position`),
+  5. reads fund performance against the Nifty 50 (`get_fund_performance`),
+  and then writes a report: fund actions with tax notes, allocation actions and an advisor
+  note. The page lists the steps the agent took. Takes three to six minutes. The rules are
+  in `constants/rebalancing.py`, the agent in `services/rebalancing_agent.py`.
 - **MF Analysis (advisor chat)**: holdings snapshot, FIFO capital
   gains tax position for the financial year, tax position per fund, and a chat with an
   AI investment adviser that sees all of it. A Stop button cancels an answer in progress.

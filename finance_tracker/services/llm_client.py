@@ -54,6 +54,7 @@ class LLMReply:
 
 class LLMClient(ABC):
     provider: str = ""
+    supports_tools: bool = False     # True when complete_with_tools really runs tools
 
     @abstractmethod
     def complete(self, system: str, messages: list[dict], max_tokens: int,
@@ -64,14 +65,16 @@ class LLMClient(ABC):
 
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
                             max_tokens: int, temperature: float | None = None,
-                            cancel: CancelToken | None = None) -> LLMReply:
-        """Like complete(), but the model may call `tools` first. Providers without
-        tool support answer from the prompt alone."""
+                            cancel: CancelToken | None = None,
+                            max_rounds: int = MAX_TOOL_ROUNDS) -> LLMReply:
+        """Like complete(), but the model may call `tools` first, for up to max_rounds
+        round trips. Providers without tool support answer from the prompt alone."""
         return self.complete(system, messages, max_tokens, temperature, cancel)
 
 
 class AnthropicLLMClient(LLMClient):
     provider = LLMProvider.ANTHROPIC
+    supports_tools = True
 
     def __init__(self, api_key: str, model: str):
         try:
@@ -91,15 +94,16 @@ class AnthropicLLMClient(LLMClient):
 
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
                             max_tokens: int, temperature: float | None = None,
-                            cancel: CancelToken | None = None) -> LLMReply:
+                            cancel: CancelToken | None = None,
+                            max_rounds: int = MAX_TOOL_ROUNDS) -> LLMReply:
         if not tools:
             return self.complete(system, messages, max_tokens, temperature, cancel)
         conversation = list(messages)
         used: list[str] = []
         text, model = "", self.model
-        for round_no in range(MAX_TOOL_ROUNDS + 1):
+        for round_no in range(max_rounds + 1):
             extra: dict = {"tools": tools.specs()}
-            if round_no == MAX_TOOL_ROUNDS:
+            if round_no == max_rounds:
                 extra["tool_choice"] = {"type": "none"}     # out of rounds: answer with what it has
             text, model, final = self._stream(system, conversation, max_tokens, cancel, **extra)
             if final is None or getattr(final, "stop_reason", None) != ANTHROPIC_STOP_TOOL_USE:

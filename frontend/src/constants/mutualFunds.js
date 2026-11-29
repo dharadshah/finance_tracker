@@ -51,3 +51,11 @@ export const CATEGORY_TARGET_TEXT = {
 
 // The saved total may differ from 100 by this much
 export const CATEGORY_TARGET_TOLERANCE = 0.5
+
+export const REBALANCE_TEXT = {
+  RUNNING: 'This takes three to six minutes. The rebalance agent reads your targets and holdings, refreshes NAVs if they are more than a day old, then reviews the tax position and fund performance.',
+  STEPS: 'Agent steps:',
+  NAV_REFRESHED: 'NAVs were refreshed first.',
+  NAV_NOT_REFRESHED: 'NAVs were current, no refresh needed.',
+  MODEL: 'Model:',
+}
