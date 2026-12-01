@@ -231,6 +231,8 @@ class StockInputLoader:
             return FifoAction(a.ex_date, ActionKind.MERGE, a.old_isin, a.new_isin, ratio, 0.0, note, label)
         if a.new_isin and a.new_isin != a.old_isin:
             return FifoAction(a.ex_date, ActionKind.RENAME, a.old_isin, a.new_isin, ratio, 0.0, note, label)
+        if a.action_type == CorporateActionType.BONUS:
+            return FifoAction(a.ex_date, ActionKind.BONUS, a.old_isin, None, ratio, 0.0, note, label)
         return FifoAction(a.ex_date, ActionKind.SPLIT, a.old_isin, None, ratio, 0.0, note, label)
 
     @staticmethod

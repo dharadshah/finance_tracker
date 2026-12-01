@@ -21,6 +21,9 @@ class CorporateActionType:
 # scripts/seed_corporate_actions.py.
 # - split / bonus / isin_change: multiplier = shares held after the ex-date for
 #   each share held before it; total cost is unchanged.
+# - bonus: only whole bonus shares are credited (fractions are paid in cash). For
+#   tax the bonus shares are a new lot with nil cost, acquired on the ex-date; the
+#   original shares keep their cost and dates.
 # - merger: multiplier = shares of the acquirer per share held; whole shares
 #   only (fractions paid in cash); new_isin / new_symbol = the acquirer.
 # - demerger: multiplier = new-company shares per parent share (fractions are
@@ -61,6 +64,12 @@ KNOWN_CORPORATE_ACTIONS = (
         "symbol": "VSTIND", "old_isin": "INE710A01016", "new_isin": None,
         "ex_date": date(2024, 9, 6), "action_type": CorporateActionType.BONUS, "multiplier": "11",
         "notes": "Bonus 10:1 (10 new shares for each share held). Record date 6 Sep 2024.",
+    },
+    {
+        "symbol": "CONCOR", "old_isin": "INE111A01025", "new_isin": None,
+        "ex_date": date(2025, 7, 4), "action_type": CorporateActionType.BONUS, "multiplier": "1.25",
+        "notes": "Bonus 1:4 (1 new share for every 4 held). Record date 4 Jul 2025, allotted 7 Jul 2025. "
+                 "Fractions paid in cash.",
     },
     {
         "symbol": "ITC", "old_isin": "INE154A01025", "new_isin": "INE379A01028", "new_symbol": "ITCHOTELS",

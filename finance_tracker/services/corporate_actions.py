@@ -30,6 +30,10 @@ class CorporateActionEvent:
     def is_merger(self) -> bool:
         return self.action_type == CorporateActionType.MERGER
 
+    @property
+    def is_bonus(self) -> bool:
+        return self.action_type == CorporateActionType.BONUS
+
 
 def load_corporate_actions(session: Session) -> list[CorporateActionEvent]:
     rows = session.execute(

@@ -342,7 +342,11 @@ class StockImportService:
         if action.is_demerger:
             StockImportService._apply_demerger(holdings, h, action)
             return
-        h["quantity"] *= action.multiplier
+        if action.is_bonus:
+            # Whole bonus shares only (fractions are paid in cash); bonus shares cost nothing
+            h["quantity"] += (h["quantity"] * (action.multiplier - 1)).to_integral_value(rounding=ROUND_FLOOR)
+        else:
+            h["quantity"] *= action.multiplier
         if action.is_merger:
             # Only whole shares convert; the cost of the fraction goes with the cash
             whole = h["quantity"].to_integral_value(rounding=ROUND_FLOOR)

@@ -258,9 +258,12 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Holdings across NSE and BSE**: one holding per ISIN, whichever exchange each trade used.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash)
   and demergers (cost split as published). Seeded for Tata Steel, Bajaj Finance,
-  Adani Power, RITES, VST Industries, ITC Hotels, Tata Motors (TMPV / TMCV), HDFC Bank
-  and Tata Motors DVR. Add new ones with `POST /api/stocks/corporate-actions`; holdings
-  rebuild automatically.
+  Adani Power, RITES, VST Industries, CONCOR, ITC Hotels, Tata Motors (TMPV / TMCV),
+  HDFC Bank and Tata Motors DVR (`poetry run python scripts/seed_corporate_actions.py`
+  adds any missing ones and rebuilds holdings). Bonus issues credit whole shares only;
+  for tax the bonus shares are a nil-cost lot dated the ex-date. Bonus shares do not
+  appear in Zerodha's tradebooks, so they must be recorded here. Add new ones with
+  `POST /api/stocks/corporate-actions`; holdings rebuild automatically.
 - **Stocks page**: holdings, P&L, XIRR per stock, transactions, live price refresh.
 - **Stock Reinvestment**: monthly stock purchases against money to reinvest
   (bank credits categorised Dividends, Interest and Redemption > Stock Refund).

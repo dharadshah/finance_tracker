@@ -244,3 +244,13 @@ def test_buybacks_before_oct_2024_are_exempt_after_are_dividend_plus_loss():
     new = svc._gains_by_fy([_sale(_d(2025, 6, 2), 7065, 10000, True)])[0]
     assert new["stcg"] == -7065 and new["buyback_dividend"] == 10000
     assert PortfolioAnalysisService._sale_row(_sale(_d(2024, 3, 19), 7065, 10000, True))["term"].startswith("Buyback")
+
+
+def test_bonus_shares_are_a_nil_cost_lot_dated_the_ex_date():
+    from datetime import date as _d
+    from finance_tracker.services.fifo_engine import ActionKind, FifoAction, Trade, run_fifo
+    trades = [Trade("C", _d(2024, 1, 23), 0, "buy", 7, 5600.0), Trade("C", _d(2025, 7, 4), 1, "sell", 7, 4186.0)]
+    bonus = FifoAction(_d(2025, 7, 4), ActionKind.BONUS, "C", None, 1.25, 0.0, "1:4", "bonus")
+    res = run_fifo(trades, [bonus])
+    assert [(l.qty, l.unit_cost, l.buy_date) for l in res.lots] == [(1.0, 0.0, _d(2025, 7, 4))]
+    assert sum(s.cost for s in res.sales) == 5600.0        # the 7 sold shares keep their full cost

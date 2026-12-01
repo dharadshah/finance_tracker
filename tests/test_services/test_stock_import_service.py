@@ -372,3 +372,22 @@ def test_long_external_ids_fit_the_column():
     assert len(tid) <= 50 and tid.startswith("TRANSFER_IN")
     assert tid == external_trade_id("TRANSFER_IN_FROM_OTHER_BROKER", "SOMEVERYLONGSYMBOLNAME", D("123.5"),
                                     D("4567.25"), "2024-03-19T16:44:00")
+
+
+# ── Bonus issues ──────────────────────────────────────────────────────────────
+
+def test_bonus_credits_whole_shares_even_when_sold_on_the_record_date(service, write_csv, session_factory):
+    from datetime import date as _d
+    from finance_tracker.models.corporate_action import StockCorporateAction
+    isin = isin_for("CONCOR")
+    with session_factory() as s:
+        s.add(StockCorporateAction(symbol="CONCOR", old_isin=isin, new_isin=None, ex_date=_d(2025, 7, 4),
+                                   action_type="bonus", multiplier=Decimal("1.25"), notes="1:4"))
+    f = write_csv("concor.csv", [
+        row("CONCOR", "2024-01-23", "NSE", "buy", 7, 800, "1"),
+        row("CONCOR", "2025-07-04", "BSE", "sell", 7, 598, "2"),       # sold on the record date
+        row("CONCOR", "2025-11-07", "NSE", "buy", 29, 530, "3"),
+    ])
+    service.import_files([f], account_id=11)
+    qty, avg = holdings(session_factory)[("CONCOR", "NSE")]
+    assert qty == 30                                                    # 7 // 4 = 1 bonus share + 29

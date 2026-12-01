@@ -23,6 +23,7 @@ _UNMATCHED_EPS = 1e-3
 
 class ActionKind:
     SPLIT = "split"
+    BONUS = "bonus"     # new lot of whole bonus shares at nil cost, dated the ex-date
     RENAME = "rename"
     MERGE = "merge"
     DEMERGER = "demerger"
@@ -158,7 +159,11 @@ def _apply_action(book: dict[str, list[list]], a: FifoAction, result: FifoResult
     q_before = sum(l[0] for l in held)
     if not held or q_before <= 0:
         return
-    if a.kind == ActionKind.SPLIT:
+    if a.kind == ActionKind.BONUS:
+        bonus = int(q_before * (a.ratio - 1) + _EPS)       # whole shares; fractions paid in cash
+        if bonus > 0:
+            held.append([float(bonus), 0.0, a.day])
+    elif a.kind == ActionKind.SPLIT:
         for l in held:
             l[0] *= a.ratio
             l[1] /= a.ratio
