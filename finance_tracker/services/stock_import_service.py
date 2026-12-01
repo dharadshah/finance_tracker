@@ -339,6 +339,10 @@ class StockImportService:
         h = holdings.get(action.old_isin)
         if h is None or h["quantity"] <= _QTY_TOLERANCE:
             return
+        if action.is_symbol_change:
+            if action.new_symbol:
+                h["symbol"] = action.new_symbol
+            return
         if action.is_demerger:
             StockImportService._apply_demerger(holdings, h, action)
             return
@@ -375,7 +379,8 @@ class StockImportService:
         """
         entitled = parent["quantity"] * action.multiplier
         received = entitled.to_integral_value(rounding=ROUND_FLOOR)
-        moved_cost = parent["cost"] * action.cost_share
+        share = action.remaining_cost_share if action.remaining_cost_share is not None else action.cost_share
+        moved_cost = parent["cost"] * share
         parent["cost"] -= moved_cost
         if received <= 0:
             return

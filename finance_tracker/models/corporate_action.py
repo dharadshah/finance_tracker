@@ -18,7 +18,8 @@ class StockCorporateAction(Base):
     __tablename__ = "stock_corporate_actions"
 
     __table_args__ = (
-        UniqueConstraint("old_isin", "ex_date", name="uq_corporate_action"),
+        # One company can demerge into several on the same date: one row per new company
+        UniqueConstraint("old_isin", "ex_date", "new_isin", name="uq_corporate_action"),
     )
 
     id:          Mapped[int]          = mapped_column(primary_key=True, autoincrement=True)

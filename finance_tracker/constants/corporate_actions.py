@@ -13,8 +13,10 @@ class CorporateActionType:
     # The company is absorbed into another: shares convert at the multiplier,
     # fractions are paid in cash, cost carries over
     MERGER          = "merger"
+    # Only the trading symbol changes (same ISIN, quantity and cost)
+    SYMBOL_CHANGE   = "symbol_change"
 
-    ALL = (SPLIT, BONUS, SPLIT_AND_BONUS, ISIN_CHANGE, DEMERGER, MERGER)
+    ALL = (SPLIT, BONUS, SPLIT_AND_BONUS, ISIN_CHANGE, DEMERGER, MERGER, SYMBOL_CHANGE)
 
 
 # Verified actions for stocks in the Zerodha account. Seeded by
@@ -28,8 +30,41 @@ class CorporateActionType:
 #   only (fractions paid in cash); new_isin / new_symbol = the acquirer.
 # - demerger: multiplier = new-company shares per parent share (fractions are
 #   paid in cash); cost_share = fraction of the parent's cost that moves to the
-#   new company, as published by the company.
+#   new company, as published by the company. It is a share of the cost held
+#   before the ex-date, so a parent that splits into several companies on one
+#   date has one row per new company, each with its published percentage.
+# - symbol_change: new_symbol replaces symbol; multiplier is 1.
 KNOWN_CORPORATE_ACTIONS = (
+    {
+        "symbol": "LTIM", "old_isin": "INE214T01019", "new_isin": None, "new_symbol": "LTM",
+        "ex_date": date(2026, 2, 27), "action_type": CorporateActionType.SYMBOL_CHANGE, "multiplier": "1",
+        "notes": "NSE symbol changed from LTIM to LTM on 27 Feb 2026; company renamed LTM Limited.",
+    },
+    {
+        "symbol": "VEDL", "old_isin": "INE205A01025", "new_isin": "INE704J01044", "new_symbol": "VOGL",
+        "ex_date": date(2026, 4, 30), "action_type": CorporateActionType.DEMERGER, "multiplier": "1",
+        "cost_share": "0.2149",
+        "notes": "Vedanta demerger: 1 Vedanta Oil and Gas share per Vedanta share. 21.49% of cost.",
+    },
+    {
+        "symbol": "VEDL", "old_isin": "INE205A01025", "new_isin": "INE694L01019", "new_symbol": "VEDPOWER",
+        "ex_date": date(2026, 4, 30), "action_type": CorporateActionType.DEMERGER, "multiplier": "1",
+        "cost_share": "0.1223",
+        "notes": "Vedanta demerger: 1 Vedanta Power share per Vedanta share. 12.23% of cost.",
+    },
+    {
+        "symbol": "VEDL", "old_isin": "INE205A01025", "new_isin": "INE1CDF01017", "new_symbol": "VAML",
+        "ex_date": date(2026, 4, 30), "action_type": CorporateActionType.DEMERGER, "multiplier": "1",
+        "cost_share": "0.0715",
+        "notes": "Vedanta demerger: 1 Vedanta Aluminium Metal share per Vedanta share. 7.15% of cost.",
+    },
+    {
+        "symbol": "VEDL", "old_isin": "INE205A01025", "new_isin": "INE1CLE01013", "new_symbol": "VISL",
+        "ex_date": date(2026, 4, 30), "action_type": CorporateActionType.DEMERGER, "multiplier": "1",
+        "cost_share": "0.0679",
+        "notes": "Vedanta demerger: 1 Vedanta Iron and Steel share per Vedanta share. 6.79% of cost; "
+                 "Vedanta keeps 52.34%. Record date 1 May 2026.",
+    },
     {
         "symbol": "HDFC", "old_isin": "INE001A01036", "new_isin": "INE040A01034", "new_symbol": "HDFCBANK",
         "ex_date": date(2023, 7, 13), "action_type": CorporateActionType.MERGER, "multiplier": "1.68",
@@ -124,7 +159,8 @@ KNOWN_CORPORATE_ACTIONS = (
 
 class CorporateActionMessages:
     NOT_FOUND       = "Corporate action {action_id} was not found."
-    DUPLICATE       = "A corporate action for ISIN {isin} on {ex_date} already exists."
+    DUPLICATE       = "A corporate action for ISIN {isin} on {ex_date} (new ISIN {new_isin}) already exists."
+    BAD_SYMBOL_CHANGE = "A symbol change needs new_symbol and multiplier 1."
     BAD_MULTIPLIER  = "multiplier must be greater than zero."
     BAD_MERGER      = "A merger needs new_isin and new_symbol (the acquiring company)."
     BAD_DEMERGER    = "A demerger needs new_isin, new_symbol and cost_share between 0 and 1."

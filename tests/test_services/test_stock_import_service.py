@@ -391,3 +391,64 @@ def test_bonus_credits_whole_shares_even_when_sold_on_the_record_date(service, w
     service.import_files([f], account_id=11)
     qty, avg = holdings(session_factory)[("CONCOR", "NSE")]
     assert qty == 30                                                    # 7 // 4 = 1 bonus share + 29
+
+
+VEDANTA_SPLIT = (("VOGL", "INE704J01044", "0.2149"), ("VEDPOWER", "INE694L01019", "0.1223"),
+                 ("VAML", "INE1CDF01017", "0.0715"), ("VISL", "INE1CLE01013", "0.0679"))
+
+
+def test_demerger_into_several_companies_splits_cost_as_published(service, write_csv, session_factory):
+    from datetime import date as _date
+    for symbol, isin, share in VEDANTA_SPLIT:
+        add_action(session_factory, symbol="VEDL", old_isin="INE205A01025", new_isin=isin, new_symbol=symbol,
+                   action_type="demerger", ex_date=_date(2026, 4, 30), multiplier=Decimal("1"),
+                   cost_share=Decimal(share))
+    service.import_files([write_csv("vedl.csv", [
+        row("VEDL", "2023-01-27", "NSE", "buy", 100, 300, "1", isin="INE205A01025"),
+    ])], account_id=11)
+    h = holdings(session_factory)
+    cost = {sym: qty * avg for (sym, _), (qty, avg) in h.items()}
+    assert {sym: qty for (sym, _), (qty, _) in h.items()} == {
+        "VEDL": 100, "VOGL": 100, "VEDPOWER": 100, "VAML": 100, "VISL": 100}
+    for symbol, _, share in VEDANTA_SPLIT:
+        assert round(cost[symbol], 2) == round(Decimal(30000) * Decimal(share), 2)
+    assert round(cost["VEDL"], 2) == round(Decimal(30000) * Decimal("0.5234"), 2)
+
+
+def test_symbol_change_renames_holding(service, write_csv, session_factory):
+    from datetime import date as _date
+    add_action(session_factory, symbol="LTIM", old_isin="INE214T01019", new_isin=None, new_symbol="LTM",
+               action_type="symbol_change", ex_date=_date(2026, 2, 27), multiplier=Decimal("1"))
+    service.import_files([write_csv("ltim.csv", [
+        row("LTIM", "2023-07-05", "NSE", "buy", 4, 5000, "1", isin="INE214T01019"),
+    ])], account_id=11)
+    assert holdings(session_factory) == {("LTM", "NSE"): (Decimal("4"), Decimal("5000"))}
+
+
+def test_upgrade_action_key_keeps_rows_and_allows_several_demergers():
+    from datetime import date as _date
+    from sqlalchemy import text
+    from sqlalchemy.pool import StaticPool
+    from finance_tracker.models.corporate_action import StockCorporateAction
+    from finance_tracker.services.corporate_actions import upgrade_action_key
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool)
+    with engine.begin() as c:
+        c.execute(text(
+            "CREATE TABLE stock_corporate_actions (id INTEGER PRIMARY KEY, symbol VARCHAR(30) NOT NULL, "
+            "old_isin VARCHAR(20) NOT NULL, new_isin VARCHAR(20), ex_date DATE NOT NULL, "
+            "action_type VARCHAR(20) NOT NULL, multiplier NUMERIC(12,6) NOT NULL, new_symbol VARCHAR(30), "
+            "cost_share NUMERIC(8,6), notes VARCHAR(300), "
+            "CONSTRAINT uq_corporate_action UNIQUE (old_isin, ex_date))"))
+        c.execute(text("INSERT INTO stock_corporate_actions VALUES "
+                       "(1, 'ITC', 'INE154A01025', 'INE379A01028', '2025-01-06', 'demerger', 0.1, "
+                       "'ITCHOTELS', 0.1351, 'x')"))
+    assert upgrade_action_key(engine) is True
+    assert upgrade_action_key(engine) is False
+    Session = sessionmaker(bind=engine)
+    with Session() as s:
+        for symbol, isin, share in VEDANTA_SPLIT:
+            s.add(StockCorporateAction(symbol="VEDL", old_isin="INE205A01025", new_isin=isin, new_symbol=symbol,
+                                       action_type="demerger", ex_date=_date(2026, 4, 30),
+                                       multiplier=Decimal("1"), cost_share=Decimal(share)))
+        s.commit()
+        assert s.query(StockCorporateAction).count() == 5

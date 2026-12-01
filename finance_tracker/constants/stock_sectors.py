@@ -65,9 +65,10 @@ DEFAULT_SYMBOL_SECTORS = {
     "DRAGARWQ": StockSector.PHARMA, "AGARWALEYE": StockSector.PHARMA,
     # Energy (oil and gas, coal, power)
     "RELIANCE": StockSector.ENERGY, "COALINDIA": StockSector.ENERGY, "POWERGRID": StockSector.ENERGY,
+    "VEDPOWER": StockSector.ENERGY, "VOGL": StockSector.ENERGY,
     "NTPC": StockSector.ENERGY, "ONGC": StockSector.ENERGY,
     # Metals & Mining
-    "VEDL": StockSector.METALS, "NMDC": StockSector.METALS, "HINDZINC": StockSector.METALS,
+    "VEDL": StockSector.METALS, "VAML": StockSector.METALS, "VISL": StockSector.METALS, "NMDC": StockSector.METALS, "HINDZINC": StockSector.METALS,
     "GOODLUCK": StockSector.METALS, "TATASTEEL": StockSector.METALS, "HINDALCO": StockSector.METALS,
     # Infrastructure / Capital Goods (incl. defence, ports, logistics, real estate, cement)
     "LT": StockSector.INFRA, "HGINFRA": StockSector.INFRA, "CONCOR": StockSector.INFRA,
@@ -82,7 +83,7 @@ DEFAULT_SYMBOL_SECTORS = {
     "HAVELLS": StockSector.CONSUMER, "VTL": StockSector.CONSUMER, "SIYSIL": StockSector.CONSUMER,
     "SUNTV": StockSector.CONSUMER, "SUDARSCHEM": StockSector.CONSUMER, "NIFTYBEES": StockSector.CONSUMER,
     # IT / Technology
-    "TCS": StockSector.IT, "PERSISTENT": StockSector.IT, "LTIM": StockSector.IT, "ECLERX": StockSector.IT,
+    "TCS": StockSector.IT, "PERSISTENT": StockSector.IT, "LTIM": StockSector.IT, "LTM": StockSector.IT, "ECLERX": StockSector.IT,
     "INFY": StockSector.IT, "WIPRO": StockSector.IT, "HCLTECH": StockSector.IT,
     # ETFs
     "GOLDBEES": StockSector.GOLDBEES, "SILVERBEES": StockSector.SILVERBEES, "JUNIORBEES": StockSector.JUNIORBEES,

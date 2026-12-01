@@ -254,3 +254,20 @@ def test_bonus_shares_are_a_nil_cost_lot_dated_the_ex_date():
     res = run_fifo(trades, [bonus])
     assert [(l.qty, l.unit_cost, l.buy_date) for l in res.lots] == [(1.0, 0.0, _d(2025, 7, 4))]
     assert sum(s.cost for s in res.sales) == 5600.0        # the 7 sold shares keep their full cost
+
+
+def test_several_demergers_on_one_date_use_published_shares():
+    from types import SimpleNamespace
+    from finance_tracker.services.corporate_actions import remaining_cost_shares
+    published = [("VOGL", 0.2149), ("VEDPOWER", 0.1223), ("VAML", 0.0715), ("VISL", 0.0679)]
+    rows = [SimpleNamespace(action_type="demerger", old_isin="VEDL", ex_date=date(2026, 4, 30), cost_share=s)
+            for _, s in published]
+    fractions = remaining_cost_shares(rows)
+    actions = [FifoAction(date(2026, 4, 30), ActionKind.DEMERGER, "VEDL", key, 1.0, float(f))
+               for (key, _), f in zip(published, fractions)]
+    r = run_fifo([buy("VEDL", date(2023, 1, 27), 100, 300)], actions)
+    by_key = {l.key: l for l in r.lots}
+    for key, share in published:
+        assert by_key[key].cost == pytest.approx(30000 * share)
+        assert by_key[key].buy_date == date(2023, 1, 27)
+    assert by_key["VEDL"].cost == pytest.approx(30000 * 0.5234)

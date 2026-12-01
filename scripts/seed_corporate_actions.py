@@ -19,17 +19,21 @@ from finance_tracker.constants.corporate_actions import KNOWN_CORPORATE_ACTIONS 
 from finance_tracker.database import engine, get_session, init_db  # noqa: E402
 from finance_tracker.models.corporate_action import StockCorporateAction  # noqa: E402
 from finance_tracker.models.investment import StockTransaction  # noqa: E402
+from finance_tracker.services.corporate_actions import upgrade_action_key  # noqa: E402
 from finance_tracker.services.stock_import_service import StockImportService  # noqa: E402
 
 
 def seed() -> None:
     engine.echo = False
     init_db()
+    if upgrade_action_key(engine):
+        print("Corporate actions table upgraded: one row per new company in a demerger")
     added = skipped = 0
     with get_session() as session:
-        existing = {(r.old_isin, r.ex_date) for r in session.execute(select(StockCorporateAction)).scalars()}
+        existing = {(r.old_isin, r.ex_date, r.new_isin)
+                    for r in session.execute(select(StockCorporateAction)).scalars()}
         for action in KNOWN_CORPORATE_ACTIONS:
-            if (action["old_isin"], action["ex_date"]) in existing:
+            if (action["old_isin"], action["ex_date"], action.get("new_isin")) in existing:
                 skipped += 1
                 continue
             session.add(StockCorporateAction(**{

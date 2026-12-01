@@ -346,16 +346,22 @@ def create_corporate_action(payload: CorporateActionIn):
         and payload.cost_share is not None and 0 < payload.cost_share < 1
     ):
         raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_DEMERGER)
+    if payload.action_type == CorporateActionType.SYMBOL_CHANGE and not (
+        payload.new_symbol and payload.multiplier == 1
+    ):
+        raise HTTPException(status_code=400, detail=CorporateActionMessages.BAD_SYMBOL_CHANGE)
     with get_session() as session:
         exists = session.execute(
             select(StockCorporateAction).where(
                 StockCorporateAction.old_isin == payload.old_isin,
                 StockCorporateAction.ex_date == payload.ex_date,
+                StockCorporateAction.new_isin.is_(payload.new_isin) if payload.new_isin is None
+                else StockCorporateAction.new_isin == payload.new_isin,
             )
         ).scalar()
         if exists:
             raise HTTPException(status_code=409, detail=CorporateActionMessages.DUPLICATE.format(
-                isin=payload.old_isin, ex_date=payload.ex_date))
+                isin=payload.old_isin, ex_date=payload.ex_date, new_isin=payload.new_isin))
         row = StockCorporateAction(
             **payload.model_dump(exclude={"multiplier", "cost_share"}),
             multiplier=Decimal(str(payload.multiplier)),

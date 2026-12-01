@@ -57,6 +57,7 @@ from finance_tracker.models.corporate_action import StockCorporateAction
 from finance_tracker.models.investment import MFTransaction, StockPriceHistory, StockTransaction
 from finance_tracker.constants.stock_import import BUYBACK_TRADE_ID
 from finance_tracker.services.fund_categories import FundCategoryResolver
+from finance_tracker.services.corporate_actions import remaining_cost_shares
 from finance_tracker.services.fifo_engine import ActionKind, FifoAction, OpenLot, Sale, Trade, run_fifo
 from finance_tracker.services.market_data_service import MarketDataRepository, fund_key, stock_key
 from finance_tracker.services.mf_import_service import MFImportService
@@ -190,8 +191,16 @@ class StockInputLoader:
             flows.append((r.trade_date, -qty * price if r.trade_type == "buy" else qty * price))
 
         actions = []
-        for a in session.execute(select(StockCorporateAction).order_by(StockCorporateAction.ex_date)).scalars():
-            actions.append(self._to_fifo_action(a))
+        rows = list(session.execute(select(StockCorporateAction)
+                                    .order_by(StockCorporateAction.ex_date, StockCorporateAction.id)).scalars())
+        for a, share in zip(rows, remaining_cost_shares(rows)):
+            if a.action_type == CorporateActionType.SYMBOL_CHANGE:
+                # Same ISIN and lots; only the name shown and priced changes
+                key = holding_key(a.old_isin, a.symbol)
+                if a.new_symbol and key in display:
+                    display[key] = a.new_symbol
+                continue
+            actions.append(self._to_fifo_action(a, share))
             if a.new_isin and a.new_isin not in display:
                 display[a.new_isin] = a.new_symbol or a.symbol
 
@@ -220,13 +229,14 @@ class StockInputLoader:
         )
 
     @staticmethod
-    def _to_fifo_action(a: StockCorporateAction) -> FifoAction:
+    def _to_fifo_action(a: StockCorporateAction, remaining_share=None) -> FifoAction:
         ratio = float(a.multiplier)
         note = a.notes or ""
         label = a.action_type.replace("_", " ")
         if a.action_type == CorporateActionType.DEMERGER:
             return FifoAction(a.ex_date, ActionKind.DEMERGER, a.old_isin, a.new_isin, ratio,
-                              float(a.cost_share or 0), note, label)
+                              float(remaining_share if remaining_share is not None else a.cost_share or 0),
+                              note, label)
         if a.action_type == CorporateActionType.MERGER:
             return FifoAction(a.ex_date, ActionKind.MERGE, a.old_isin, a.new_isin, ratio, 0.0, note, label)
         if a.new_isin and a.new_isin != a.old_isin:
