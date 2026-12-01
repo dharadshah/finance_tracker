@@ -36,6 +36,12 @@ KNOWN_CORPORATE_ACTIONS = (
         "notes": "HDFC Ltd merged into HDFC Bank: 42 HDFCBANK shares per 25 HDFC (fractions paid in cash).",
     },
     {
+        "symbol": "DRAGARWQ", "old_isin": "INE934C01018", "new_isin": "INE943P01029", "new_symbol": "AGARWALEYE",
+        "ex_date": date(2026, 11, 18), "action_type": CorporateActionType.MERGER, "multiplier": "11.5",
+        "notes": "Dr. Agarwal's Eye Hospital amalgamated into Dr. Agarwal's Health Care: 23 AGARWALEYE shares "
+                 "per 2 DRAGARWQ (fractions paid in cash). Effective 1 Nov 2026, record date 18 Nov 2026.",
+    },
+    {
         "symbol": "TATAMTRDVR", "old_isin": "IN9155A01020", "new_isin": "INE155A01022", "new_symbol": "TATAMOTORS",
         "ex_date": date(2024, 9, 1), "action_type": CorporateActionType.MERGER, "multiplier": "0.7",
         "notes": "Tata Motors DVR shares converted: 7 ordinary shares per 10 DVR (fractions paid in cash).",

@@ -62,7 +62,7 @@ DEFAULT_SYMBOL_SECTORS = {
     "NESTLEIND": StockSector.FMCG,
     # Pharma / Healthcare
     "SUNPHARMA": StockSector.PHARMA, "FORTIS": StockSector.PHARMA, "KIMS": StockSector.PHARMA,
-    "DRAGARWQ": StockSector.PHARMA,
+    "DRAGARWQ": StockSector.PHARMA, "AGARWALEYE": StockSector.PHARMA,
     # Energy (oil and gas, coal, power)
     "RELIANCE": StockSector.ENERGY, "COALINDIA": StockSector.ENERGY, "POWERGRID": StockSector.ENERGY,
     "NTPC": StockSector.ENERGY, "ONGC": StockSector.ENERGY,

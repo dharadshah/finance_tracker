@@ -259,7 +259,8 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash)
   and demergers (cost split as published). Seeded for Tata Steel, Bajaj Finance,
   Adani Power, RITES, VST Industries, CONCOR, ITC Hotels, Tata Motors (TMPV / TMCV),
-  HDFC Bank and Tata Motors DVR (`poetry run python scripts/seed_corporate_actions.py`
+  HDFC Bank, Tata Motors DVR and Dr. Agarwal's Eye Hospital (into AGARWALEYE)
+  (`poetry run python scripts/seed_corporate_actions.py`
   adds any missing ones and rebuilds holdings). Bonus issues credit whole shares only;
   for tax the bonus shares are a nil-cost lot dated the ex-date. Bonus shares do not
   appear in Zerodha's tradebooks, so they must be recorded here. Add new ones with
