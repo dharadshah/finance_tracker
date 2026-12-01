@@ -378,3 +378,51 @@ def rebuild_holdings(account_id: int):
     """Rebuild holdings from stored trades and corporate actions, and list any warnings."""
     count, warnings = StockImportService().rebuild_holdings(account_id)
     return RebuildHoldingsResponse(account_id=account_id, holdings=count, warnings=warnings)
+
+
+# ------------------------------------------------------------------
+# Sector allocation (targets on the invested amount)
+# ------------------------------------------------------------------
+
+class SectorTargetsRequest(BaseModel):
+    targets: dict[str, float]          # sector -> % of invested amount; must add up to 100
+
+
+class StockSectorRequest(BaseModel):
+    sector: str | None = None          # None goes back to the suggested sector
+
+
+@router.get("/sector-allocation")
+def get_sector_allocation(owner: str = "Dhara"):
+    """Target, invested share, gap and current value per sector, plus each stock's sector."""
+    from finance_tracker.services.stock_sectors import (
+        load_sector_targets, load_stock_positions, sector_allocation)
+    with get_session() as session:
+        targets = load_sector_targets(session, owner)
+        positions = load_stock_positions(session, owner)
+    return sector_allocation(owner, positions, targets)
+
+
+@router.put("/sector-targets")
+def put_sector_targets(req: SectorTargetsRequest, owner: str = "Dhara"):
+    """Save the planned sector allocation (all sectors, adding up to 100)."""
+    from finance_tracker.services.stock_sectors import SectorTargetError, save_sector_targets
+    try:
+        with get_session() as session:
+            save_sector_targets(session, owner, req.targets)
+    except SectorTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_sector_allocation(owner)
+
+
+@router.put("/sector-assignments/{symbol}")
+def put_stock_sector(symbol: str, req: StockSectorRequest, owner: str = "Dhara"):
+    """Set the sector a stock counts toward (sector null = back to the suggestion)."""
+    from finance_tracker.services.stock_sectors import SectorTargetError, set_stock_sector
+    try:
+        with get_session() as session:
+            set_stock_sector(session, symbol, req.sector)
+    except SectorTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_sector_allocation(owner)
+

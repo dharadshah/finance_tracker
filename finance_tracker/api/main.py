@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from finance_tracker.database import get_session, init_db
 from finance_tracker.services.category_targets import seed_category_targets
+from finance_tracker.services.stock_sectors import seed_sector_targets
 from finance_tracker.api.routers import accounts, transactions, categories, import_, rules, mutual_funds, stocks
 from finance_tracker.api.routers import alt_investments
 from finance_tracker.api.routers import user_profile
@@ -20,6 +21,7 @@ async def lifespan(app: FastAPI):
     init_db()
     with get_session() as session:      # agreed category targets, if none saved yet
         seed_category_targets(session)
+        seed_sector_targets(session)       # planned stock sector allocation, if none saved
     yield
 
 

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
 import { useOwner } from '../../context/owner'
+import SectorAllocationTab from '../../components/stocks/SectorAllocationTab'
+import { STOCK_SEARCH_TABS, STOCK_TABS } from '../../constants/stocks'
 
 export default function StocksPage() {
   const { owner } = useOwner()
@@ -275,25 +277,29 @@ export default function StocksPage() {
 
       {/* Tabs */}
       <div className="flex gap-4 border-b border-gray-200 mb-4">
-        {['holdings', 'transactions'].map((tab) => (
+        {STOCK_TABS.map(({ key: tab, label }) => (
           <button
             key={tab}
             onClick={() => {
               setActiveTab(tab)
               if (tab === 'transactions' && transactions.length === 0) fetchTransactions()
             }}
-            className={`pb-2 text-sm font-medium capitalize border-b-2 transition-colors ${
+            className={`pb-2 text-sm font-medium border-b-2 transition-colors ${
               activeTab === tab
                 ? 'border-blue-600 text-blue-600'
                 : 'border-transparent text-gray-500 hover:text-gray-900'
             }`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
 
+      {/* Sector Allocation tab */}
+      {activeTab === 'sectors' && <SectorAllocationTab key={owner} owner={owner} />}
+
       {/* Search */}
+      {STOCK_SEARCH_TABS.includes(activeTab) && (
       <div className="mb-4">
         <input
           type="text"
@@ -303,6 +309,7 @@ export default function StocksPage() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      )}
 
       {/* Holdings tab */}
       {activeTab === 'holdings' && (

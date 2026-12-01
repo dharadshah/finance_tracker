@@ -237,6 +237,14 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 
 ### Stocks
 
+- **Sector Allocation tab** (Stocks page): the planned allocation per sector (15 sectors,
+  including GoldBEES, SilverBEES and JuniorBEES) against the current one. Targets and gaps
+  are on the invested amount (quantity x average buy price); current value is shown too.
+  Targets are editable on the tab (they must add up to 100%), and so is the sector of each
+  stock (suggested sectors are in `constants/stock_sectors.py`). The agreed plan is saved
+  at startup if none exists. API: `GET /api/stocks/sector-allocation`,
+  `PUT /api/stocks/sector-targets`, `PUT /api/stocks/sector-assignments/{symbol}`.
+
 - **Zerodha tradebook import**: several CSVs at once, duplicate-safe on
   (account, exchange, trade date, trade ID), float-noise tolerant, non-equity segments
   skipped, conflicting trades flagged, report per file.
