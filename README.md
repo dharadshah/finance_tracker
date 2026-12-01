@@ -259,7 +259,7 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash),
   demergers (cost split as published; one row per new company, so Vedanta's
   five-way split is four rows on one date) and symbol changes (LTIM to LTM). Seeded for Tata Steel, Bajaj Finance,
-  Adani Power, RITES, VST Industries, CONCOR, eClerx, NMDC, Mazagon Dock, Kirloskar Pneumatic, Goodluck India, ITC Hotels, Tata Motors (TMPV / TMCV), Vedanta (VAML, VEDPOWER, VOGL, VISL), LTIMindtree (LTM),
+  Adani Power, RITES, VST Industries, CONCOR, eClerx, Wipro, BPCL, Redington, NMDC, Mazagon Dock, Kirloskar Pneumatic, Goodluck India, ITC Hotels, Tata Motors (TMPV / TMCV), Vedanta (VAML, VEDPOWER, VOGL, VISL), LTIMindtree (LTM),
   HDFC Bank, Tata Motors DVR and Dr. Agarwal's Eye Hospital (into AGARWALEYE)
   (`poetry run python scripts/seed_corporate_actions.py`
   adds any missing ones and rebuilds holdings). Bonus issues credit whole shares only;

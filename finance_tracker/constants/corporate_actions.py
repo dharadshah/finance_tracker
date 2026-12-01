@@ -113,6 +113,21 @@ KNOWN_CORPORATE_ACTIONS = (
                  "Fractions paid in cash.",
     },
     {
+        "symbol": "REDINGTON", "old_isin": "INE891D01026", "new_isin": None,
+        "ex_date": date(2021, 8, 18), "action_type": CorporateActionType.BONUS, "multiplier": "2",
+        "notes": "Bonus 1:1 (1 new share for each share held). Ex-date 18 Aug 2021, record date 20 Aug 2021.",
+    },
+    {
+        "symbol": "BPCL", "old_isin": "INE029A01011", "new_isin": None,
+        "ex_date": date(2024, 6, 21), "action_type": CorporateActionType.BONUS, "multiplier": "2",
+        "notes": "Bonus 1:1 (1 new share for each share held). Ex-date 21 Jun 2024, record date 22 Jun 2024.",
+    },
+    {
+        "symbol": "WIPRO", "old_isin": "INE075A01022", "new_isin": None,
+        "ex_date": date(2024, 12, 3), "action_type": CorporateActionType.BONUS, "multiplier": "2",
+        "notes": "Bonus 1:1 (1 new share for each share held). Record date 3 Dec 2024.",
+    },
+    {
         "symbol": "NMDC", "old_isin": "INE584A01023", "new_isin": None,
         "ex_date": date(2024, 12, 27), "action_type": CorporateActionType.BONUS, "multiplier": "3",
         "notes": "Bonus 2:1 (2 new shares for each share held). Record date 27 Dec 2024.",
