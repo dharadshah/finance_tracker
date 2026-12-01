@@ -258,7 +258,7 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Holdings across NSE and BSE**: one holding per ISIN, whichever exchange each trade used.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash)
   and demergers (cost split as published). Seeded for Tata Steel, Bajaj Finance,
-  Adani Power, RITES, VST Industries, CONCOR, ITC Hotels, Tata Motors (TMPV / TMCV),
+  Adani Power, RITES, VST Industries, CONCOR, eClerx, HDFC Bank, NMDC, Mazagon Dock, Kirloskar Pneumatic, Goodluck India, ITC Hotels, Tata Motors (TMPV / TMCV),
   HDFC Bank, Tata Motors DVR and Dr. Agarwal's Eye Hospital (into AGARWALEYE)
   (`poetry run python scripts/seed_corporate_actions.py`
   adds any missing ones and rebuilds holdings). Bonus issues credit whole shares only;

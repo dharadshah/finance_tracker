@@ -78,6 +78,36 @@ KNOWN_CORPORATE_ACTIONS = (
                  "Fractions paid in cash.",
     },
     {
+        "symbol": "NMDC", "old_isin": "INE584A01023", "new_isin": None,
+        "ex_date": date(2024, 12, 27), "action_type": CorporateActionType.BONUS, "multiplier": "3",
+        "notes": "Bonus 2:1 (2 new shares for each share held). Record date 27 Dec 2024.",
+    },
+    {
+        "symbol": "MAZDOCK", "old_isin": "INE249Z01012", "new_isin": "INE249Z01020",
+        "ex_date": date(2024, 12, 27), "action_type": CorporateActionType.SPLIT, "multiplier": "2",
+        "notes": "Split 1:2, face value Rs 10 to Rs 5. Record date 27 Dec 2024.",
+    },
+    {
+        "symbol": "HDFCBANK", "old_isin": "INE040A01034", "new_isin": None,
+        "ex_date": date(2025, 8, 26), "action_type": CorporateActionType.BONUS, "multiplier": "2",
+        "notes": "Bonus 1:1 (1 new share for each share held). Ex-date 26 Aug 2025, record date 27 Aug 2025.",
+    },
+    {
+        "symbol": "KIRLPNU", "old_isin": "INE811A01020", "new_isin": None,
+        "ex_date": date(2026, 8, 18), "action_type": CorporateActionType.SPLIT, "multiplier": "2",
+        "notes": "Split 1:2, face value Rs 2 to Re 1. Record date 18 Aug 2026.",
+    },
+    {
+        "symbol": "GOODLUCK", "old_isin": "INE127I01024", "new_isin": None,
+        "ex_date": date(2026, 8, 21), "action_type": CorporateActionType.BONUS, "multiplier": "3",
+        "notes": "Bonus 2:1 (2 new shares for each share held). Record date 21 Aug 2026.",
+    },
+    {
+        "symbol": "ECLERX", "old_isin": "INE738I01010", "new_isin": None,
+        "ex_date": date(2026, 3, 13), "action_type": CorporateActionType.BONUS, "multiplier": "2",
+        "notes": "Bonus 1:1 (1 new share for each share held). Record date 13 Mar 2026.",
+    },
+    {
         "symbol": "ITC", "old_isin": "INE154A01025", "new_isin": "INE379A01028", "new_symbol": "ITCHOTELS",
         "ex_date": date(2025, 1, 6), "action_type": CorporateActionType.DEMERGER, "multiplier": "0.1",
         "cost_share": "0.1351",
