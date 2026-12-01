@@ -3,7 +3,7 @@ import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
 import { useOwner } from '../../context/owner'
 import SectorAllocationTab from '../../components/stocks/SectorAllocationTab'
-import { STOCK_SEARCH_TABS, STOCK_TABS } from '../../constants/stocks'
+import { HOLDINGS_TEXT as HT, STOCK_SEARCH_TABS, STOCK_TABS } from '../../constants/stocks'
 
 export default function StocksPage() {
   const { owner } = useOwner()
@@ -18,6 +18,7 @@ export default function StocksPage() {
   const [error, setError] = useState(null)
   const [activeTab, setActiveTab] = useState('holdings')
   const [search, setSearch] = useState('')
+  const [sectorFilter, setSectorFilter] = useState('')
   const [prices, setPrices] = useState({})
   const [editingPrices, setEditingPrices] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -124,9 +125,11 @@ export default function StocksPage() {
   const totalPnl = totalCurrent - totalInvested
   const totalPnlPct = totalInvested > 0 ? (totalPnl / totalInvested) * 100 : 0
 
+  const sectorsHeld = [...new Set(holdings.map((h) => h.sector).filter(Boolean))].sort()
   const filteredHoldings = holdings.filter(h =>
+    (!sectorFilter || h.sector === sectorFilter) && (
     h.symbol.toLowerCase().includes(search.toLowerCase()) ||
-    (h.company_name || '').toLowerCase().includes(search.toLowerCase())
+    (h.company_name || '').toLowerCase().includes(search.toLowerCase()))
   )
 
   const filteredTxns = transactions.filter(t =>
@@ -300,14 +303,24 @@ export default function StocksPage() {
 
       {/* Search */}
       {STOCK_SEARCH_TABS.includes(activeTab) && (
-      <div className="mb-4">
+      <div className="mb-4 flex gap-3">
         <input
           type="text"
           placeholder="Search symbol..."
-          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {activeTab === 'holdings' && (
+          <select
+            value={sectorFilter}
+            onChange={(e) => setSectorFilter(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 text-sm"
+          >
+            <option value="">{HT.ALL_SECTORS}</option>
+            {sectorsHeld.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        )}
       </div>
       )}
 
@@ -315,10 +328,19 @@ export default function StocksPage() {
       {activeTab === 'holdings' && (
         loading ? (
           <div className="text-gray-500">Loading...</div>
-        ) : filteredHoldings.length === 0 ? (
+        ) : holdings.length === 0 ? (
           <div className="text-gray-500">No holdings yet. Import a Zerodha tradebook CSV.</div>
+        ) : filteredHoldings.length === 0 ? (
+          <div className="text-gray-500">{HT.NO_MATCH}</div>
         ) : (
           <>
+            {(sectorFilter || search) && (
+              <div className="text-xs text-gray-500 mb-2">
+                {HT.SHOWING} {filteredHoldings.length} {HT.OF} {holdings.length} {HT.HOLDINGS}:{' '}
+                ₹{filteredHoldings.reduce((s, h) => s + h.invested_value, 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} {HT.INVESTED},{' '}
+                ₹{filteredHoldings.reduce((s, h) => s + (h.current_value || 0), 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} {HT.CURRENT}
+              </div>
+            )}
             <div className="flex justify-end mb-2">
               {editingPrices ? (
                 <div className="flex gap-2">
@@ -336,6 +358,7 @@ export default function StocksPage() {
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     <th className="text-left px-4 py-3 text-gray-600 font-medium">Symbol</th>
+                    <th className="text-left px-4 py-3 text-gray-600 font-medium">{HT.SECTOR}</th>
                     <th className="text-left px-4 py-3 text-gray-600 font-medium">Exchange</th>
                     <th className="text-right px-4 py-3 text-gray-600 font-medium">Qty</th>
                     <th className="text-right px-4 py-3 text-gray-600 font-medium">Avg Price</th>
@@ -351,6 +374,11 @@ export default function StocksPage() {
                   {filteredHoldings.map((h) => (
                     <tr key={h.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3 font-medium text-gray-900">{h.symbol}</td>
+                      <td className="px-4 py-3 text-gray-600 text-xs">
+                        <button onClick={() => setSectorFilter(h.sector)} className="hover:text-blue-600 hover:underline text-left">
+                          {h.sector}
+                        </button>
+                      </td>
                       <td className="px-4 py-3 text-gray-500 text-xs">{h.exchange}</td>
                       <td className="px-4 py-3 text-right text-gray-700">{h.quantity.toFixed(0)}</td>
                       <td className="px-4 py-3 text-right text-gray-700">₹{h.avg_buy_price.toFixed(2)}</td>

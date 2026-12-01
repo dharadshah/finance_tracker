@@ -46,3 +46,14 @@ export const SECTOR_TEXT = {
   UNASSIGNED: 'Unassigned',
   MOVED: 'Sector updated.',
 }
+
+export const HOLDINGS_TEXT = {
+  SECTOR: 'Sector',
+  ALL_SECTORS: 'All sectors',
+  SHOWING: 'Showing',
+  OF: 'of',
+  HOLDINGS: 'holdings',
+  INVESTED: 'invested',
+  CURRENT: 'current value',
+  NO_MATCH: 'No holdings match this search or sector.',
+}

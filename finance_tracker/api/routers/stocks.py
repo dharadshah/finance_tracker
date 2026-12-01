@@ -64,6 +64,7 @@ class StockHoldingResponse(BaseModel):
     pnl_pct: float | None
     xirr: float | None
     last_updated: date
+    sector: str | None = None          # from the Sector Allocation tab (suggested or set by you)
 
     model_config = {"from_attributes": True}
 
@@ -173,6 +174,9 @@ def list_holdings(owner: str | None = None):
             txn_map[key].append(t)
             key_by_symbol[t.symbol] = key
 
+        from finance_tracker.services.stock_sectors import SectorResolver
+        sectors = SectorResolver(session)
+
         result = []
         today = date.today()
         for h in holdings:
@@ -208,6 +212,7 @@ def list_holdings(owner: str | None = None):
                 pnl_pct=pnl_pct,
                 xirr=xirr_value,
                 last_updated=h.last_updated,
+                sector=sectors.resolve(h.symbol)[0],
             ))
         return result
 

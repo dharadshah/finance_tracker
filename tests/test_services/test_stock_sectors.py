@@ -114,3 +114,16 @@ def test_sector_api(session_factory, monkeypatch):
     moved = c.put("/api/stocks/sector-assignments/NEWCO?owner=Dhara", json={"sector": "Semiconductors"}).json()
     semis = next(r for r in moved["sectors"] if r["sector"] == "Semiconductors")
     assert semis["symbols"] == ["NEWCO"] and all(r["sector"] != "Unassigned" for r in moved["sectors"])
+
+
+def test_holdings_api_includes_the_sector(session_factory, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from finance_tracker.api.routers import stocks
+    monkeypatch.setattr(stocks, "get_session", session_factory)
+    app = FastAPI()
+    app.include_router(stocks.router)
+    rows = TestClient(app).get("/api/stocks/holdings?owner=Dhara").json()
+    by_symbol = {r["symbol"]: r["sector"] for r in rows}
+    assert by_symbol["HDFCBANK"] == "Banking" and by_symbol["GOLDBEES"] == "GoldBEES"
+    assert by_symbol["NEWCO"] == "Unassigned"
