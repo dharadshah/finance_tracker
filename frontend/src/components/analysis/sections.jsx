@@ -292,6 +292,10 @@ export function CapitalGainsSection({ data }) {
               { key: 'ltcg', label: 'LTCG', align: 'right', format: money, className: gainCls },
               { key: 'non_equity', label: 'Non-equity gains', align: 'right', format: money },
               { key: 'unmatched_proceeds', label: 'Sold, cost unknown (₹ proceeds)', align: 'right', format: money },
+              ...(data.gains_by_fy.some((r) => r.buyback_exempt_gain || r.buyback_dividend) ? [
+                { key: 'buyback_exempt_gain', label: 'Buyback gain (exempt, to Sep 2024)', align: 'right', format: money },
+                { key: 'buyback_dividend', label: 'Buyback proceeds (dividend, from Oct 2024)', align: 'right', format: money },
+              ] : []),
               { key: 'exemption', label: 'LTCG exemption', align: 'right', format: money },
               { key: 'taxable_ltcg', label: 'Taxable LTCG', align: 'right', format: money },
               { key: 'est_tax', label: 'Est. tax', align: 'right', format: money },

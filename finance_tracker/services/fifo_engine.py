@@ -36,6 +36,7 @@ class Trade:
     side:   str        # "buy" / "sell"
     qty:    float
     amount: float      # rupees, positive
+    buyback: bool = False   # shares tendered in a company buyback (taxed differently)
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,7 @@ class Sale:
     cost:      float | None
     proceeds:  float
     unmatched: bool
+    buyback:   bool = False
 
     @property
     def gain(self) -> float | None:
@@ -139,13 +141,13 @@ def run_fifo(trades: list[Trade], actions: list[FifoAction] | None = None) -> Fi
         while remaining > _EPS and lots:
             lot = lots[0]
             take = min(lot[0], remaining)
-            result.sales.append(Sale(key, lot[2], day, take, take * lot[1], take * unit, False))
+            result.sales.append(Sale(key, lot[2], day, take, take * lot[1], take * unit, False, t.buyback))
             lot[0] -= take
             remaining -= take
             if lot[0] <= _EPS:
                 lots.pop(0)
         if remaining > _UNMATCHED_EPS:
-            result.sales.append(Sale(key, None, day, remaining, None, remaining * unit, True))
+            result.sales.append(Sale(key, None, day, remaining, None, remaining * unit, True, t.buyback))
 
     result.lots = [OpenLot(k, l[0], l[1], l[2]) for k, ls in book.items() for l in ls if l[0] > 1e-6]
     return result

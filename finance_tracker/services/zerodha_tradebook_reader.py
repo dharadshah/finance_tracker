@@ -7,6 +7,8 @@ are counted and left out.
 """
 
 import csv
+import hashlib
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -17,6 +19,8 @@ from finance_tracker.constants.stock_import import (
     DECIMAL_PLACES,
     DEFAULT_EXCHANGE,
     EQUITY_SEGMENTS,
+    EXTERNAL_TRADE_ID_HASH_CHARS,
+    TRADE_ID_MAX_LENGTH,
     SUPPORTED_SUFFIXES,
     ZERODHA_DATE_FORMATS,
     StockImportMessages as M,
@@ -43,6 +47,19 @@ class ZerodhaTrade:
     @property
     def key(self) -> TradeKey:
         return (self.exchange, self.trade_date, self.trade_id)
+
+
+def external_trade_id(trade_id: str, symbol: str, quantity: Decimal, price: Decimal, executed: str) -> str:
+    """Unique id for an external-trades row (trade_id BUYBACK, IPO ...): the word plus the
+    trade's symbol, quantity, price and time, hashed if that is longer than the column."""
+    def plain(d: Decimal) -> str:
+        return format(d.normalize(), "f")
+    stamp = re.sub(r"\D", "", executed)[:12]
+    full = "-".join(x for x in (trade_id.upper(), symbol, plain(quantity), plain(price), stamp) if x)
+    if len(full) <= TRADE_ID_MAX_LENGTH:
+        return full
+    digest = hashlib.sha1(full.encode()).hexdigest()[:EXTERNAL_TRADE_ID_HASH_CHARS]
+    return f"{trade_id.upper()[:TRADE_ID_MAX_LENGTH - EXTERNAL_TRADE_ID_HASH_CHARS - 1]}-{digest}"
 
 
 @dataclass
@@ -129,6 +146,8 @@ class ZerodhaTradebookReader:
         price = self._decimal(text(C.PRICE), C.PRICE)
         if quantity <= 0:
             raise ValueError(f"quantity must be positive, got {quantity}")
+        if not trade_id.isdigit():          # external trade: BUYBACK, IPO ...
+            trade_id = external_trade_id(trade_id, symbol, quantity, price, text(C.EXECUTION_TIME))
 
         return ZerodhaTrade(
             row_number=row_number,

@@ -126,6 +126,19 @@ DIRECT_STOCKS_HOUSE = "Direct stocks"
 # Capital gains (listed equity shares and equity funds, sections 111A / 112A)
 RATE_CHANGE_DATE = (2024, 7, 23)
 
+# Buybacks: up to 30 Sep 2024 the company paid the buyback tax and the shareholder's
+# gain is exempt; from 1 Oct 2024 the proceeds are a deemed dividend (slab rate)
+# and the cost of the shares is a capital loss (short or long term by holding period).
+BUYBACK_DIVIDEND_FROM = (2024, 10, 1)
+
+
+class SaleTerm:
+    LONG = "Long term"
+    SHORT = "Short term"
+    UNKNOWN = "cost unknown"
+    BUYBACK_EXEMPT = "Buyback (tax paid by the company, gain exempt)"
+    BUYBACK_DIVIDEND = "Buyback (proceeds taxed as dividend, cost is a capital loss)"
+
 # Observations
 OBS_CONCENTRATION_PCT = 8.0
 OBS_CONCENTRATION_TOP = 5

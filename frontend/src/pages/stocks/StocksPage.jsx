@@ -5,6 +5,9 @@ import { useOwner } from '../../context/owner'
 import SectorAllocationTab from '../../components/stocks/SectorAllocationTab'
 import { HOLDINGS_TEXT as HT, STOCK_SEARCH_TABS, STOCK_TABS } from '../../constants/stocks'
 
+// Lower case letters and digits only, so the search ignores spaces, hyphens and other punctuation
+const normalizeSearch = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
 export default function StocksPage() {
   const { owner } = useOwner()
   const [holdings, setHoldings] = useState([])
@@ -126,14 +129,16 @@ export default function StocksPage() {
   const totalPnlPct = totalInvested > 0 ? (totalPnl / totalInvested) * 100 : 0
 
   const sectorsHeld = [...new Set(holdings.map((h) => h.sector).filter(Boolean))].sort()
+  // Search ignores case, spaces and punctuation: "bajaj auto" finds BAJAJ-AUTO
+  const query = normalizeSearch(search)
   const filteredHoldings = holdings.filter(h =>
     (!sectorFilter || h.sector === sectorFilter) && (
-    h.symbol.toLowerCase().includes(search.toLowerCase()) ||
-    (h.company_name || '').toLowerCase().includes(search.toLowerCase()))
+    normalizeSearch(h.symbol).includes(query) ||
+    normalizeSearch(h.company_name).includes(query))
   )
 
   const filteredTxns = transactions.filter(t =>
-    t.symbol.toLowerCase().includes(search.toLowerCase())
+    normalizeSearch(t.symbol).includes(query)
   )
 
   return (
@@ -311,6 +316,14 @@ export default function StocksPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {(search || sectorFilter) && (
+          <button
+            onClick={() => { setSearch(''); setSectorFilter('') }}
+            className="px-3 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50"
+          >
+            {HT.CLEAR}
+          </button>
+        )}
         {activeTab === 'holdings' && (
           <select
             value={sectorFilter}

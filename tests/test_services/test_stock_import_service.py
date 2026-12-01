@@ -332,3 +332,43 @@ def test_merger_converts_whole_shares_and_renames(service, write_csv, session_fa
     # 6 x 1.68 = 10.08 -> 10 shares; cost of the 0.08 fraction goes with the cash
     assert qty == Decimal("11")
     assert round(qty * avg, 2) == round(Decimal(6 * 2500) * Decimal(10) / Decimal("10.08") + 1800, 2)
+
+
+# ── External trades (buybacks) ────────────────────────────────────────────────
+
+EQX_HEADER = HEADER + ",expiry_date"
+
+
+def test_buyback_from_external_trades_file_closes_the_holding(service, write_csv, session_factory):
+    buy = write_csv("eq.csv", [row("BAJAJ-AUTO", "2024-01-10", "NSE", "buy", 1, 7065, "3067663", isin="INE917I01010")])
+    eqx = write_csv("tradebook-KP0268-EQX.csv", [
+        "BAJAJ-AUTO,,2024-03-19,UNKNOWN,EQ,EQ,sell,false,1.000000,10000.000000,BUYBACK,BUYBACK,2024-03-19T16:44:00",
+    ], header=EQX_HEADER)
+    service.import_files([buy], account_id=11)
+    s = service.import_files([eqx], account_id=11)
+    assert s.success and s.transactions_inserted == 1
+    assert ("BAJAJ-AUTO", "NSE") not in holdings(session_factory)        # sold in the buyback
+    with session_factory() as ses:
+        t = ses.execute(select(StockTransaction).where(StockTransaction.exchange == "UNKNOWN")).scalar_one()
+    assert t.trade_id == "BUYBACK-BAJAJ-AUTO-1-10000-202403191644"
+    again = service.import_files([eqx], account_id=11)                   # re-import is skipped
+    assert again.transactions_inserted == 0 and count_trades(session_factory) == 2
+
+
+def test_two_buybacks_on_one_day_are_both_kept(service, write_csv, session_factory):
+    eqx = write_csv("eqx.csv", [
+        "TCS,,2024-03-19,UNKNOWN,EQ,EQ,sell,false,2,4150,BUYBACK,BUYBACK,2024-03-19T16:44:00",
+        "INFY,,2024-03-19,UNKNOWN,EQ,EQ,sell,false,5,1850,BUYBACK,BUYBACK,2024-03-19T16:44:00",
+    ], header=EQX_HEADER)
+    s = service.import_files([eqx], account_id=11)
+    assert s.transactions_inserted == 2
+
+
+def test_long_external_ids_fit_the_column():
+    from decimal import Decimal as D
+    from finance_tracker.services.zerodha_tradebook_reader import external_trade_id
+    tid = external_trade_id("TRANSFER_IN_FROM_OTHER_BROKER", "SOMEVERYLONGSYMBOLNAME", D("123.5"), D("4567.25"),
+                            "2024-03-19T16:44:00")
+    assert len(tid) <= 50 and tid.startswith("TRANSFER_IN")
+    assert tid == external_trade_id("TRANSFER_IN_FROM_OTHER_BROKER", "SOMEVERYLONGSYMBOLNAME", D("123.5"),
+                                    D("4567.25"), "2024-03-19T16:44:00")

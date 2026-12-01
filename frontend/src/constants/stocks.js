@@ -56,4 +56,5 @@ export const HOLDINGS_TEXT = {
   INVESTED: 'invested',
   CURRENT: 'current value',
   NO_MATCH: 'No holdings match this search or sector.',
+  CLEAR: 'Clear',
 }

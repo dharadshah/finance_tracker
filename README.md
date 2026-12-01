@@ -248,6 +248,13 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
 - **Zerodha tradebook import**: several CSVs at once, duplicate-safe on
   (account, exchange, trade date, trade ID), float-noise tolerant, non-equity segments
   skipped, conflicting trades flagged, report per file.
+- **External trades** (buybacks, IPO allotments, OFS, transfers): download Console >
+  Reports > Tradebook with segment "Equity (external trades)" and import it the same way.
+  Those rows have words instead of trade numbers (e.g. BUYBACK), so the importer gives
+  each a stable id from its symbol, quantity, price and time; re-imports are still
+  skipped. Buyback sales close the holding and are taxed by date: up to 30 Sep 2024 the
+  gain is exempt (the company paid the tax); from 1 Oct 2024 the proceeds are dividend
+  income and the cost is a capital loss. The Stock Analysis gains table shows them apart.
 - **Holdings across NSE and BSE**: one holding per ISIN, whichever exchange each trade used.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash)
   and demergers (cost split as published). Seeded for Tata Steel, Bajaj Finance,

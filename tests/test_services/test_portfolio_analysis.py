@@ -220,3 +220,27 @@ def test_stock_advisor_without_holdings_is_a_clear_error():
 
     with pytest.raises(AdvisorError, match="No stock holdings"):
         StockAdvisorChatService(client=object(), analysis_service=Empty()).chat("X", [ChatTurn("user", "hi")])
+
+
+# ── Buybacks in capital gains ─────────────────────────────────────────────────
+
+def _sale(sell, cost, proceeds, buyback, long_term=False):
+    from datetime import date as _d
+    from finance_tracker.constants.portfolio_analysis import BUYBACK_DIVIDEND_FROM
+    from finance_tracker.utils.dates import financial_year_label
+    return {"fy": financial_year_label(sell), "name": "X", "label": "X", "buy_date": _d(2024, 1, 10),
+            "sell_date": sell, "qty": 1, "cost": cost, "proceeds": proceeds, "gain": proceeds - cost,
+            "long_term": long_term, "unmatched": False, "equity": True, "buyback": buyback,
+            "buyback_dividend": buyback and sell >= _d(*BUYBACK_DIVIDEND_FROM)}
+
+
+def test_buybacks_before_oct_2024_are_exempt_after_are_dividend_plus_loss():
+    from datetime import date as _d
+    from finance_tracker.services.portfolio_analytics import PortfolioAnalysisService
+    svc = PortfolioAnalysisService()
+    old = svc._gains_by_fy([_sale(_d(2024, 3, 19), 7065, 10000, True), _sale(_d(2024, 3, 1), 100, 150, False)])
+    fy24 = old[0]
+    assert fy24["stcg"] == 50 and fy24["buyback_exempt_gain"] == 2935 and fy24["buyback_dividend"] == 0
+    new = svc._gains_by_fy([_sale(_d(2025, 6, 2), 7065, 10000, True)])[0]
+    assert new["stcg"] == -7065 and new["buyback_dividend"] == 10000
+    assert PortfolioAnalysisService._sale_row(_sale(_d(2024, 3, 19), 7065, 10000, True))["term"].startswith("Buyback")

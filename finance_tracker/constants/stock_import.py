@@ -22,6 +22,15 @@ PREFERRED_HOLDING_EXCHANGE = "NSE"
 DECIMAL_PLACES = "0.0001"
 
 
+# The "Equity (external trades)" tradebook (buybacks, IPO allotments, OFS, transfers)
+# uses words instead of exchange trade numbers, e.g. trade_id BUYBACK for every
+# buyback. Such rows get a stable unique id made from the trade's own details, so
+# two buybacks on one day do not collide and re-imports are still skipped.
+TRADE_ID_MAX_LENGTH = 50          # stock_transactions.trade_id column
+EXTERNAL_TRADE_ID_HASH_CHARS = 16
+BUYBACK_TRADE_ID = "BUYBACK"      # prefix of buyback trade ids (tender offers via Console)
+
+
 class TradeType:
     BUY  = "buy"
     SELL = "sell"
@@ -39,6 +48,7 @@ class TradebookColumn:
     PRICE      = "price"
     TRADE_ID   = "trade_id"
     ORDER_ID   = "order_id"
+    EXECUTION_TIME = "order_execution_time"
 
     REQUIRED = (SYMBOL, TRADE_DATE, EXCHANGE, TRADE_TYPE, QUANTITY, PRICE, TRADE_ID)
 
