@@ -13,10 +13,9 @@ import StocksPage from './pages/stocks/StocksPage'
 import SpeedForcePage from './pages/alternative/SpeedForcePage'
 import RebalancePage from './pages/mutualfunds/RebalancePage'
 import MFAnalysisPage from './pages/mutualfunds/MFAnalysisPage'
-import StockReinvestmentPage from './pages/stocks/StockReinvestmentPage'
+import StockRebalancePage from './pages/stocks/StockRebalancePage'
 
-// Loaded on demand: these pages pull in Plotly (several MB)
-const StockAnalysisPage = lazy(() => import('./pages/analysis/StockAnalysisPage'))
+// Loaded on demand: this page pulls in Plotly (several MB)
 const MFPortfolioAnalysisPage = lazy(() => import('./pages/analysis/MFPortfolioAnalysisPage'))
 
 export default function App() {
@@ -33,13 +32,14 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/dividends" element={<DividendsPage />} />
         <Route path="/stocks" element={<StocksPage />} />
-        <Route path="/stock-reinvestment" element={<StockReinvestmentPage />} />
+        <Route path="/stock-rebalance" element={<StockRebalancePage />} />
+        <Route path="/stock-reinvestment" element={<Navigate to="/stocks?tab=reinvestment" replace />} />
         <Route path="/mf-investment" element={<Navigate to="/mutual-funds?tab=investment" replace />} />
         <Route path="/speedforce" element={<SpeedForcePage />} />
         <Route path="/rebalance" element={<RebalancePage />} />
         <Route path="/mf-analysis" element={<MFAnalysisPage />} />
         <Route path="/mf-portfolio-analysis" element={<MFPortfolioAnalysisPage />} />
-        <Route path="/stock-analysis" element={<StockAnalysisPage />} />
+        <Route path="/stock-analysis" element={<Navigate to="/stocks?tab=analysis" replace />} />
       </Routes>
       </Suspense>
     </Layout>

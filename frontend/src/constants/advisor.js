@@ -56,4 +56,12 @@ export const ADVISOR_TOOL_LABELS = {
   get_fund_performance: 'read fund performance',
   set_fund_category: 'changed a fund category',
   refresh_fund_navs: 'refreshed mutual fund NAVs',
+  get_stock_portfolio: 'read stock holdings',
+  get_sector_allocation: 'read sector targets and allocation',
+  get_stock_performance: 'read stock performance',
+  get_stock_tax_position: 'read the stock tax position',
+  get_investable_cash: 'read cash available to invest',
+  refresh_stock_prices: 'refreshed stock prices',
+  set_stock_sector: 'changed a stock sector',
+  web_search: 'searched the web',
 }

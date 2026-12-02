@@ -7,7 +7,9 @@ LLM_PROVIDER in .env. Used by the advisor chats and the rebalancing agent.
 
 complete_with_tools() also lets the model call advisor tools (read-only lookups
 in the local database) before it answers. Anthropic runs the tool loop; Groq
-answers from the prompt alone for now.
+answers from the prompt alone for now. server_tools are run by the provider
+itself (Anthropic's web search): the client only sends their spec, reports the
+searches as progress and keeps the result links.
 """
 
 import logging
@@ -16,14 +18,19 @@ from dataclasses import dataclass, field
 
 from finance_tracker.config import settings
 from finance_tracker.constants.advisor_tools import MAX_TOOL_ROUNDS
+from finance_tracker.constants.stock_rebalance import WEB_SEARCH_TOOL_NAME
 from finance_tracker.constants.agent_events import AgentEventType
 from finance_tracker.services.advisor_tools.base import ToolRegistry
 from finance_tracker.services.agent_events import AgentEvent, EventSink, emit
 from finance_tracker.services.cancellation import CancelToken, OperationCancelled
 from finance_tracker.constants.llm import (
     ANTHROPIC_MAX_TOKENS,
+    ANTHROPIC_SERVER_TOOL_USE,
     ANTHROPIC_STOP_MAX_TOKENS,
+    ANTHROPIC_STOP_PAUSE_TURN,
     ANTHROPIC_STOP_TOOL_USE,
+    ANTHROPIC_WEB_SEARCH_RESULT,
+    MAX_SOURCES_KEPT,
     GROQ_FINISH_LENGTH,
     GROQ_REASONING_EFFORT,
     LLM_TIMEOUT_SECONDS,
@@ -52,6 +59,8 @@ class LLMReply:
     model:      str
     tools_used: list[str] = field(default_factory=list)
     truncated:  bool = False     # the answer stopped at the token limit
+    web_searches: list[str] = field(default_factory=list)    # queries the provider searched
+    sources:    list[dict] = field(default_factory=list)     # {url, title, page_age} of the results
 
 
 class LLMClient(ABC):
@@ -70,17 +79,19 @@ class LLMClient(ABC):
                             cancel: CancelToken | None = None,
                             max_rounds: int = MAX_TOOL_ROUNDS,
                             on_event: EventSink | None = None,
-                            thinking: dict | None = None) -> LLMReply:
+                            thinking: dict | None = None,
+                            server_tools: list[dict] | None = None) -> LLMReply:
         """Like complete(), but the model may call `tools` first, for up to max_rounds
         round trips. on_event receives progress (thinking, text, tool calls); thinking is
-        the provider's thinking setting. Providers without tool support answer from the
-        prompt alone."""
+        the provider's thinking setting; server_tools are tools the provider runs itself
+        (web search). Providers without tool support answer from the prompt alone."""
         return self.complete(system, messages, max_tokens, temperature, cancel)
 
 
 class AnthropicLLMClient(LLMClient):
     provider = LLMProvider.ANTHROPIC
     supports_tools = True
+    WEB_SEARCH = WEB_SEARCH_TOOL_NAME
 
     def __init__(self, api_key: str, model: str):
         try:
@@ -103,14 +114,17 @@ class AnthropicLLMClient(LLMClient):
                             cancel: CancelToken | None = None,
                             max_rounds: int = MAX_TOOL_ROUNDS,
                             on_event: EventSink | None = None,
-                            thinking: dict | None = None) -> LLMReply:
-        if not tools:
+                            thinking: dict | None = None,
+                            server_tools: list[dict] | None = None) -> LLMReply:
+        if not tools and not server_tools:
             return self.complete(system, messages, max_tokens, temperature, cancel)
         conversation = list(messages)
         used: list[str] = []
+        searches: list[str] = []
+        sources: dict[str, dict] = {}
         text, model = "", self.model
         for round_no in range(max_rounds + 1):
-            extra: dict = {"tools": tools.specs()}
+            extra: dict = {"tools": tools.specs() + list(server_tools or [])}
             if thinking:
                 extra["thinking"] = thinking
             if round_no == max_rounds:
@@ -118,7 +132,13 @@ class AnthropicLLMClient(LLMClient):
             emit(on_event, AgentEvent(AgentEventType.ROUND, round=round_no + 1))
             text, model, final = self._stream(system, conversation, max_tokens, cancel,
                                               on_event=on_event, **extra)
-            if final is None or getattr(final, "stop_reason", None) != ANTHROPIC_STOP_TOOL_USE:
+            self._collect_searches(final, searches, sources)
+            stop = getattr(final, "stop_reason", None) if final is not None else None
+            if stop == ANTHROPIC_STOP_PAUSE_TURN:
+                # a long web search paused the turn: send it back unchanged so the model continues
+                conversation += [{"role": "assistant", "content": final.content}]
+                continue
+            if stop != ANTHROPIC_STOP_TOOL_USE:
                 break
             results = []
             for block in final.content:
@@ -140,7 +160,45 @@ class AnthropicLLMClient(LLMClient):
         reply = self._reply(text, model)
         reply.tools_used = used
         reply.truncated = self._truncated(final)
+        reply.web_searches = searches
+        reply.sources = list(sources.values())[:MAX_SOURCES_KEPT]
         return reply
+
+    @staticmethod
+    def _collect_searches(final, searches: list[str], sources: dict[str, dict]) -> None:
+        """Queries and result links of the provider's web searches in one response."""
+        for block in getattr(final, "content", None) or []:
+            kind = getattr(block, "type", "")
+            if kind == ANTHROPIC_SERVER_TOOL_USE:
+                query = (getattr(block, "input", None) or {}).get("query") if isinstance(
+                    getattr(block, "input", None), dict) else None
+                if query:
+                    searches.append(query)
+            elif kind == ANTHROPIC_WEB_SEARCH_RESULT:
+                results = getattr(block, "content", None)
+                for r in results if isinstance(results, list) else []:
+                    url = getattr(r, "url", None)
+                    if url and url not in sources:
+                        sources[url] = {"url": url, "title": getattr(r, "title", None),
+                                        "page_age": getattr(r, "page_age", None)}
+
+    @staticmethod
+    def _search_event(block) -> AgentEvent | None:
+        """Progress event for a finished web search block (shown like a tool call)."""
+        kind = getattr(block, "type", "")
+        if kind == ANTHROPIC_SERVER_TOOL_USE:
+            data = getattr(block, "input", None)
+            return AgentEvent(AgentEventType.TOOL_STARTED, tool=getattr(block, "name", None),
+                              input=data if isinstance(data, dict) else None)
+        if kind == ANTHROPIC_WEB_SEARCH_RESULT:
+            results = getattr(block, "content", None)
+            if isinstance(results, list):
+                return AgentEvent(AgentEventType.TOOL_DONE, tool=AnthropicLLMClient.WEB_SEARCH, ok=True,
+                                  summary=f"{len(results)} results")
+            code = getattr(results, "error_code", None) or "error"
+            return AgentEvent(AgentEventType.TOOL_DONE, tool=AnthropicLLMClient.WEB_SEARCH, ok=False,
+                              summary=str(code))
+        return None
 
     @staticmethod
     def _truncated(final) -> bool:
@@ -173,6 +231,10 @@ class AnthropicLLMClient(LLMClient):
                         emit(on_event, AgentEvent(AgentEventType.THINKING, text=event.delta.thinking))
                     elif getattr(event, "type", "") == "message_start":
                         model = getattr(event.message, "model", model)
+                    elif getattr(event, "type", "") == "content_block_stop":
+                        search = self._search_event(getattr(event, "content_block", None))
+                        if search is not None:
+                            emit(on_event, search)
                 if hasattr(stream, "get_final_message"):
                     final = stream.get_final_message()
         except LLMCancelled:

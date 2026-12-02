@@ -13,7 +13,8 @@ import {
   MoversSection, ObservationsSection, PriceVsCostSection, SummarySection,
 } from '../../components/analysis/sections'
 
-export default function PortfolioAnalysisPage({ asset }) {
+// embedded: shown inside another page's tab (smaller heading)
+export default function PortfolioAnalysisPage({ asset, embedded = false }) {
   const { owner } = useOwner()
   const text = PAGE_TEXT[asset]
   const isFunds = asset === ASSET.FUNDS
@@ -64,7 +65,9 @@ export default function PortfolioAnalysisPage({ asset }) {
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">{text.title}</h1>
+          {embedded
+            ? <h2 className="text-lg font-semibold text-gray-900">{text.title}</h2>
+            : <h1 className="text-2xl font-bold text-gray-900">{text.title}</h1>}
           <p className="text-sm text-gray-500 mt-1">{text.subtitle}. {L.DISCLAIMER}</p>
         </div>
         <div className="flex gap-2 shrink-0">

@@ -4,7 +4,12 @@ export const STOCK_TABS = [
   { key: 'holdings', label: 'Holdings' },
   { key: 'transactions', label: 'Transactions' },
   { key: 'sectors', label: 'Sector Allocation' },
+  { key: 'analysis', label: 'Analysis' },
+  { key: 'reinvestment', label: 'Reinvestment Tracker' },
 ]
+
+export const STOCK_DEFAULT_TAB = 'holdings'
+export const STOCK_TAB_LOADING = 'Loading...'
 
 // Tabs the symbol search box applies to
 export const STOCK_SEARCH_TABS = ['holdings', 'transactions']

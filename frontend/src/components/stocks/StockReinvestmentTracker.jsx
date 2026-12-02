@@ -4,7 +4,8 @@ import { useOwner } from '../../context/owner'
 
 const fmt = (n) => `Rs.${Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`
 
-export default function StockReinvestmentPage() {
+// Stock Reinvestment Tracker: a tab on the Stocks page
+export default function StockReinvestmentTracker() {
   const { owner } = useOwner()
   const [rows, setRows] = useState([])
   const [loadedFor, setLoadedFor] = useState(null)   // owner whose summary is shown
@@ -32,7 +33,7 @@ export default function StockReinvestmentPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">Stock Reinvestment Tracker</h1>
+      <h2 className="text-lg font-semibold text-gray-900 mb-2">Stock Reinvestment Tracker</h2>
       <p className="text-sm text-gray-500 mb-6">
         Tracks dividends, bank interest and stock redemptions (Redemption &gt; Stock Refund) received against stock purchases by month.
         Positive net means money received but not yet reinvested in stocks.

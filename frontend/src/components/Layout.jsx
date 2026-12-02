@@ -32,10 +32,10 @@ const navGroups = [
   },
   {
     label: null,
-    items: [{ path: '/stocks', label: 'Stocks' },
-            { path: '/stock-analysis', label: 'Stock Analysis' },
-            { path: '/stock-reinvestment', label: 'Stock Reinvestment' }
-          ],  
+    items: [
+      { path: '/stocks', label: 'Stocks' },
+      { path: '/stock-rebalance', label: 'Stock Rebalance' },
+    ],
   },
   {
     label: 'Utilities',

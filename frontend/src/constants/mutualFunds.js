@@ -125,3 +125,12 @@ export const REBALANCE_TEXT = {
   NAV_CURRENT: 'NAVs were current, no refresh needed.',
   OTHER_LOOKUPS: 'Other lookups',
 }
+
+// The MF rebalance agent's plan for the progress panel (utils/agentProgress.js):
+// optional steps are marked skipped once a later step starts; the report step
+// starts when the reportAfter steps are done.
+export const REBALANCE_PLAN = {
+  steps: REBALANCE_STEPS,
+  optional: [{ key: 'nav', after: REBALANCE_AFTER_NAV, note: REBALANCE_TEXT.NAV_CURRENT }],
+  reportAfter: ['performance', 'tax'],
+}

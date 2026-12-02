@@ -81,6 +81,8 @@ cd ..
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5`                    | Optional. `claude-haiku-5-5` is much cheaper |
 | `GROQ_API_KEY` | `gsk_...`                                 | Only needed when `LLM_PROVIDER=groq` |
 | `GROQ_MODEL`   | `openai/gpt-oss-120b`                     | Optional Groq model |
+| `STOCK_AGENT_WEB_SEARCH` | `true`                          | Stock Rebalance agent researches online with Anthropic's web search (your Anthropic organisation must allow it; set `false` to skip) |
+| `STOCK_AGENT_WEB_SEARCH_MAX_USES` | `12`                   | Most web searches per review or chat answer |
 
 The database and tables are created automatically on first start (`init_db()`), and
 new tables added by later versions are created the same way.
@@ -271,9 +273,36 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   for tax the bonus shares are a nil-cost lot dated the ex-date. Bonus shares do not
   appear in Zerodha's tradebooks, so they must be recorded here. Add new ones with
   `POST /api/stocks/corporate-actions`; holdings rebuild automatically.
-- **Stocks page**: holdings, P&L, XIRR per stock, transactions, live price refresh.
-- **Stock Reinvestment**: monthly stock purchases against money to reinvest
-  (bank credits categorised Dividends, Interest and Redemption > Stock Refund).
+- **Stocks page** tabs: Holdings (P&L, XIRR per stock, sector filter), Transactions,
+  Sector Allocation, Analysis (the Stock Analysis page, below) and Reinvestment Tracker
+  (monthly stock purchases against money received: bank credits categorised Dividends,
+  Interest and Redemption > Stock Refund). The old `/stock-analysis` and
+  `/stock-reinvestment` links open the matching tab.
+- **Stock Rebalance page** (agent, Anthropic only): Run review starts a tool-calling
+  agent, the Indian equity portfolio strategist from your brief. Its prompt holds the
+  principles and the method, never your numbers: holdings, sector targets, the portfolio
+  baseline, performance, tax and cash all come from its tools, so changing a target on
+  the Sector Allocation tab changes the next review.
+  - Tools (`services/advisor_tools/stock_tools.py`, data in `services/stock_rebalance_data.py`):
+    `get_stock_portfolio`, `get_sector_allocation` (saved targets; target amount = target %
+    of the baseline, or of the market value when no baseline is saved; gap = target amount
+    minus market value), `get_stock_performance` (1M to 3Y against the Nifty 50, 1-year
+    volatility and drawdown, corporate actions that distort the price change),
+    `get_stock_tax_position`, `get_investable_cash` (the amount you enter for the review
+    and the Reinvestment Tracker's pending amount), `refresh_stock_prices` (only when prices
+    are older than the last trading day) and `set_stock_sector` (chat only, when you ask).
+  - Web research: Anthropic's web search tool, for results, filings, valuations and market
+    news, with sources and dates. If your organisation has not enabled it, the review runs
+    on tracker data alone and says so.
+  - The report follows the brief's sections A to G (summary, sector dashboard, stock
+    review, market trends, actions, deployment plan, risks and sources). Every figure on
+    the page (values, weights, sector gaps, returns, whole-share amounts) is filled in by
+    the app from the same tools, not copied from the model's text.
+  - The progress panel shows each step, the searches and Claude's thinking; Stop ends it.
+  - The chat on the right is the same agent. Data-changing tools are offered only when
+    your message asks (for example "refresh prices", "move SIYSIL to Consumer sector").
+  - Baseline: set it on the page (saved per owner, `stock_plan_settings`); empty means
+    the current market value. Prompt and report format: `constants/stock_rebalance.py`.
 
 ### Portfolio analysis pages (Stock Analysis, MF Portfolio Analysis)
 
@@ -326,6 +355,7 @@ Interactive docs: http://localhost:8000/docs. Main route groups:
 | `/api/mf/advisor`          | MF Analysis snapshot, advisor context, chat |
 | `/api/stocks`              | Tradebook import, holdings, transactions, prices, corporate actions, holdings rebuild |
 | `/api/stocks/advisor`      | Stock advisor context and chat |
+| `/api/stocks/rebalance`    | Stock Rebalance agent: settings (baseline), streamed review, chat |
 | `/api/stock-reinvestment`  | Monthly reinvestment summary |
 | `/api/analysis`            | Market data refresh / status, Stock and MF analysis, price history |
 | `/api/alt-investments`     | Alternative investments and payments |

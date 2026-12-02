@@ -1,10 +1,7 @@
-import asyncio
 import json
 import logging
-import queue
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from datetime import date
 from decimal import Decimal
@@ -27,9 +24,7 @@ from finance_tracker.services.fund_navs import FundNavResolver
 from finance_tracker.services.portfolio_holdings import PortfolioHoldingsReader
 from finance_tracker.api.cancellable import run_cancellable
 from finance_tracker.constants.advisor_chat import STOPPED_STATUS_CODE
-from finance_tracker.constants.agent_events import STREAM_MEDIA_TYPE, STREAM_POLL_SECONDS, AgentEventType
-from finance_tracker.services.agent_events import AgentEvent
-from finance_tracker.services.cancellation import registry as cancel_registry
+from finance_tracker.api.agent_stream import stream_agent
 
 logger = logging.getLogger(__name__)
 from finance_tracker.services.market_data_service import MarketDataService
@@ -548,70 +543,13 @@ async def run_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
 @router.post("/rebalance/stream")
 async def stream_rebalancing_analysis(http_request: Request, owner: str = "Dhara"):
     """
-    Runs the rebalance agent and streams its progress as JSON lines: round, thinking,
-    text, tool_started, tool_done, then one report or error line. Closing the
-    connection (the page's Stop button) stops the agent.
+    Runs the rebalance agent and streams its progress as JSON lines (see api/agent_stream.py).
+    Closing the connection (the page's Stop button) stops the agent.
     """
     from finance_tracker.services.rebalancing_agent import RebalancingAgent
 
-    events: queue.Queue = queue.Queue()
-    token = cancel_registry.register(None)
-    done = object()
+    def job(token, on_event) -> dict:
+        report = RebalancingAgent().generate_report(owner, token, on_event=on_event)
+        return json.loads(_report_response(report, owner).model_dump_json())
 
-    def job() -> None:
-        try:
-            report = RebalancingAgent().generate_report(owner, token, on_event=events.put)
-            events.put(AgentEvent(AgentEventType.REPORT, text=_report_response(report, owner).model_dump_json()))
-        except Exception as exc:                      # noqa: BLE001 - reported to the page below
-            mapped = _rebalance_error(exc)
-            if mapped is None:
-                logger.exception("Rebalance agent failed")
-                mapped = (500, str(exc))
-            events.put(AgentEvent(AgentEventType.ERROR, ok=False, summary=mapped[1], round=mapped[0]))
-        finally:
-            events.put(done)
-
-    async def lines():
-        asyncio.get_running_loop().run_in_executor(None, job)
-        try:
-            finished = False
-            while not finished:
-                batch = []
-                while True:
-                    try:
-                        item = events.get_nowait()
-                    except queue.Empty:
-                        break
-                    if item is done:
-                        finished = True
-                        break
-                    batch.append(item)
-                for line in _coalesce(batch):
-                    yield line
-                if not finished:
-                    if await http_request.is_disconnected():
-                        break
-                    await asyncio.sleep(STREAM_POLL_SECONDS)
-        finally:
-            token.cancel()          # stops the agent if the page went away; no-op when it finished
-            cancel_registry.release(token)
-
-    return StreamingResponse(lines(), media_type=STREAM_MEDIA_TYPE)
-
-
-def _coalesce(batch: list) -> list[str]:
-    """JSON lines for a batch of events, merging runs of thinking or text chunks."""
-    out: list[dict] = []
-    for e in batch:
-        if e.type == AgentEventType.REPORT:
-            out.append({"type": e.type, "report": json.loads(e.text)})
-            continue
-        if e.type == AgentEventType.ERROR:
-            out.append({"type": e.type, "status": e.round, "detail": e.summary})
-            continue
-        d = e.as_dict()
-        if out and e.type in (AgentEventType.THINKING, AgentEventType.TEXT) and out[-1]["type"] == e.type:
-            out[-1]["text"] += d.get("text", "")
-        else:
-            out.append(d)
-    return [json.dumps(d, default=str) + "\n" for d in out]
+    return stream_agent(http_request, job, _rebalance_error)

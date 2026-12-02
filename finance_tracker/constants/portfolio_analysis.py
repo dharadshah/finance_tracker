@@ -90,9 +90,9 @@ MATCH_PAYOUT_PATTERN = re.compile(r"idcw|dividend|bonus|payout|reinvest|segregat
 
 PERIODS = {
     "1 Day": 1, "1 Week": 7, "1 Month": 30, "3 Months": 91, "6 Months": 182,
-    "YTD": "ytd", "FY to date": "fytd", "1 Year": 365,
+    "YTD": "ytd", "FY to date": "fytd", "1 Year": 365, "3 Years": 1095,
 }
-CHANGE_LOOKBACK_MONTHS = 13
+CHANGE_LOOKBACK_MONTHS = 37        # history read for period changes (3 years plus a month)
 
 LONG_TERM_MONTHS_EQUITY = 12
 

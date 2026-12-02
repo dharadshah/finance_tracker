@@ -1,9 +1,11 @@
-// Live progress of the rebalance agent: the planned steps with their status and
-// what each found, Claude's summarized thinking, and the report as it is written.
+// Live progress of a rebalance agent (MF or stocks): the planned steps with their
+// status and what each found, Claude's summarized thinking, and the report as it is
+// written. The steps come from progress.plan (see utils/agentProgress.js).
+// text: labels; defaults to the MF page's REBALANCE_TEXT.
 import { useEffect, useRef } from 'react'
 import { ADVISOR_TOOL_LABELS } from '../../constants/advisor'
 import {
-  REBALANCE_STEPS, REBALANCE_TEXT as T, STEP_STATUS, STEP_STATUS_CLASSES, STEP_STATUS_LABELS,
+  REBALANCE_TEXT, STEP_STATUS, STEP_STATUS_CLASSES, STEP_STATUS_LABELS,
 } from '../../constants/mutualFunds'
 
 function StepRow({ step, state }) {
@@ -22,7 +24,7 @@ function StepRow({ step, state }) {
   )
 }
 
-export default function AgentProgress({ progress, running, elapsed, title }) {
+export default function AgentProgress({ progress, running, elapsed, title, text: T = REBALANCE_TEXT }) {
   const thinkingRef = useRef(null)
 
   useEffect(() => {
@@ -40,7 +42,7 @@ export default function AgentProgress({ progress, running, elapsed, title }) {
       </div>
 
       <ul>
-        {REBALANCE_STEPS.map((s) => <StepRow key={s.key} step={s} state={progress.steps[s.key]} />)}
+        {progress.plan.steps.map((s) => <StepRow key={s.key} step={s} state={progress.steps[s.key]} />)}
       </ul>
 
       {progress.reportChars > 0 && progress.steps.report.status === STEP_STATUS.RUNNING && (

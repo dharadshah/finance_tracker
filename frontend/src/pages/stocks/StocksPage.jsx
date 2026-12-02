@@ -1,9 +1,16 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import { getAccounts } from '../../api/accounts'
 import { useOwner } from '../../context/owner'
 import SectorAllocationTab from '../../components/stocks/SectorAllocationTab'
-import { HOLDINGS_TEXT as HT, STOCK_SEARCH_TABS, STOCK_TABS } from '../../constants/stocks'
+import StockReinvestmentTracker from '../../components/stocks/StockReinvestmentTracker'
+import {
+  HOLDINGS_TEXT as HT, STOCK_DEFAULT_TAB, STOCK_SEARCH_TABS, STOCK_TAB_LOADING, STOCK_TABS,
+} from '../../constants/stocks'
+
+// Loaded on demand: the analysis pulls in Plotly (several MB)
+const StockAnalysisPage = lazy(() => import('../analysis/StockAnalysisPage'))
 
 // Lower case letters and digits only, so the search ignores spaces, hyphens and other punctuation
 const normalizeSearch = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -19,7 +26,15 @@ export default function StocksPage() {
   const [importing, setImporting] = useState(false)
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState(null)
-  const [activeTab, setActiveTab] = useState('holdings')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [activeTab, setActiveTabState] = useState(() => {
+    const t = searchParams.get('tab')
+    return STOCK_TABS.some((x) => x.key === t) ? t : STOCK_DEFAULT_TAB
+  })
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab)
+    setSearchParams(tab === STOCK_DEFAULT_TAB ? {} : { tab }, { replace: true })
+  }
   const [search, setSearch] = useState('')
   const [sectorFilter, setSectorFilter] = useState('')
   const [prices, setPrices] = useState({})
@@ -305,6 +320,14 @@ export default function StocksPage() {
 
       {/* Sector Allocation tab */}
       {activeTab === 'sectors' && <SectorAllocationTab key={owner} owner={owner} />}
+
+      {activeTab === 'analysis' && (
+        <Suspense fallback={<div className="text-sm text-gray-500">{STOCK_TAB_LOADING}</div>}>
+          <StockAnalysisPage embedded />
+        </Suspense>
+      )}
+
+      {activeTab === 'reinvestment' && <StockReinvestmentTracker />}
 
       {/* Search */}
       {STOCK_SEARCH_TABS.includes(activeTab) && (

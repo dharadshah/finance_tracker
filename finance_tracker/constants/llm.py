@@ -18,6 +18,11 @@ DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 # on Sonnet 5.5), and thinking tokens count toward max_tokens, so leave room.
 ANTHROPIC_MAX_TOKENS = 8000
 ANTHROPIC_STOP_TOOL_USE = "tool_use"   # stop_reason when the model wants a tool run
+# stop_reason when a server tool (web search) ran long and the turn should be sent back to continue
+ANTHROPIC_STOP_PAUSE_TURN = "pause_turn"
+ANTHROPIC_SERVER_TOOL_USE = "server_tool_use"          # content block: a web search the model ran
+ANTHROPIC_WEB_SEARCH_RESULT = "web_search_tool_result"  # content block: its results
+MAX_SOURCES_KEPT = 60                                  # web results remembered per answer
 # Ask for Claude's summarized thinking (current models omit it by default). Used by
 # agents that show their thinking on the page.
 ANTHROPIC_SUMMARIZED_THINKING = {"type": "adaptive", "display": "summarized"}

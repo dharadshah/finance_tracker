@@ -90,6 +90,11 @@ DEFAULT_SYMBOL_SECTORS = {
 }
 
 
+# Thematic growth sectors: reported together as the growth theme exposure (it overlaps the
+# sector allocation, it is not an extra allocation) and kept to controlled position sizes
+GROWTH_THEME_SECTORS = (StockSector.SOLAR, StockSector.SEMICONDUCTORS)
+
+
 class SectorSource:
     USER    = "set by you"
     DEFAULT = "suggested"

@@ -1,10 +1,14 @@
-// Rebalance agent: streams progress events (one JSON object per line) until a
-// "report" or "error" line. Aborting `signal` closes the connection, which stops
-// the agent on the server.
+// Rebalance agents (MF and stocks): stream progress events (one JSON object per
+// line) until a "report" or "error" line. Aborting `signal` closes the connection,
+// which stops the agent on the server.
 import { REBALANCE_API } from '../constants/mutualFunds'
 
-export async function streamRebalance(owner, onEvent, signal) {
-  const res = await fetch(REBALANCE_API.STREAM(owner), { method: 'POST', signal })
+export function streamRebalance(owner, onEvent, signal) {
+  return streamAgent(REBALANCE_API.STREAM(owner), onEvent, signal)
+}
+
+export async function streamAgent(url, onEvent, signal) {
+  const res = await fetch(url, { method: 'POST', signal })
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => '')
     throw new Error(detail || `HTTP ${res.status}`)
