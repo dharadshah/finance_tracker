@@ -271,3 +271,22 @@ def test_several_demergers_on_one_date_use_published_shares():
         assert by_key[key].cost == pytest.approx(30000 * share)
         assert by_key[key].buy_date == date(2023, 1, 27)
     assert by_key["VEDL"].cost == pytest.approx(30000 * 0.5234)
+
+
+def test_net_intraday_keeps_old_lots_and_records_intraday_sale():
+    trades = [buy("BOB", date(2022, 9, 6), 20, 135), buy("BOB", date(2024, 10, 25), 20, 236),
+              sell("BOB", date(2026, 9, 3), 30, 240, seq=2), buy("BOB", date(2026, 9, 3), 10, 241, seq=3)]
+    r = run_fifo(trades, net_intraday=True)
+    assert sum(l.qty for l in r.lots) == 20 and all(l.unit_cost == 236 for l in r.lots)
+    intraday = [s for s in r.sales if s.intraday]
+    assert len(intraday) == 1 and intraday[0].qty == 10
+    assert intraday[0].gain == pytest.approx(10 * 240 - 10 * 241)
+    delivery = [s for s in r.sales if not s.intraday]
+    assert sum(s.qty for s in delivery) == 20 and all(s.buy_date == date(2022, 9, 6) for s in delivery)
+
+
+def test_without_net_intraday_same_day_sale_uses_oldest_lots():
+    trades = [buy("BOB", date(2022, 9, 6), 20, 135), buy("BOB", date(2026, 9, 3), 10, 241, seq=0),
+              sell("BOB", date(2026, 9, 3), 30, 240, seq=1)]
+    r = run_fifo(trades)
+    assert sum(l.qty for l in r.lots) == 0 and not any(s.intraday for s in r.sales)

@@ -256,6 +256,11 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
   gain is exempt (the company paid the tax); from 1 Oct 2024 the proceeds are dividend
   income and the cost is a capital loss. The Stock Analysis gains table shows them apart.
 - **Holdings across NSE and BSE**: one holding per ISIN, whichever exchange each trade used.
+- **Holdings cost matches Zerodha**: invested amounts use FIFO (a sale uses up the
+  oldest shares first), and a buy and sale of the same stock on the same day are netted:
+  the matched quantity is intraday and never touches older shares, only the net is a
+  delivery trade. Stock Analysis uses the same rules, and shows intraday sales as
+  short-term gains held for zero days.
 - **Corporate actions**: splits, bonuses, ISIN changes, mergers (fractions paid in cash),
   demergers (cost split as published; one row per new company, so Vedanta's
   five-way split is four rows on one date) and symbol changes (LTIM to LTM). Seeded for Tata Steel, Bajaj Finance,

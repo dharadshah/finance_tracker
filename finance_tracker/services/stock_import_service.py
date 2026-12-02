@@ -23,6 +23,8 @@ from sqlalchemy import case, delete, select
 from sqlalchemy.orm import Session
 
 from finance_tracker.constants.stock_import import (
+    BUYBACK_NETTING_SUFFIX,
+    BUYBACK_TRADE_ID,
     DECIMAL_PLACES,
     PREFERRED_HOLDING_EXCHANGE,
     StockImportMessages as M,
@@ -36,6 +38,7 @@ from finance_tracker.services.corporate_actions import (
     CorporateActionEvent,
     load_corporate_actions,
 )
+from finance_tracker.services.trade_netting import net_same_day
 from finance_tracker.services.zerodha_tradebook_reader import (
     TradeKey,
     ZerodhaTrade,
@@ -257,12 +260,14 @@ class StockImportService:
 
     def _rebuild_holdings(self, session: Session, account_id: int) -> tuple[int, list[str]]:
         """
-        Average-cost holdings from all trades, one per stock (ISIN, or symbol when
-        the ISIN is missing) across NSE and BSE.
-        - Buys are applied before sells on the same day.
-        - Corporate actions are applied on their ex-date, before that day's trades:
-          quantity times the multiplier, total cost unchanged, and the holding
-          moves to the new ISIN when the ISIN changes.
+        FIFO holdings from all trades, one per stock (ISIN, or symbol when the ISIN
+        is missing) across NSE and BSE, matching how Zerodha reports them:
+        - Buys and sales of a stock on the same day are netted first. The matched
+          quantity is intraday and never touches older shares; only the net is a
+          delivery buy or sale (trade_netting).
+        - A delivery sale uses up the oldest shares first (FIFO), so the invested
+          amount is the cost of the shares still held.
+        - Corporate actions are applied on their ex-date, before that day's trades.
         """
         txns = session.execute(
             select(StockTransaction)
@@ -277,6 +282,18 @@ class StockImportService:
 
         # Some rows (older exports) may lack the ISIN: borrow it from the same symbol
         isin_by_symbol = {t.symbol: t.isin for t in txns if t.isin}
+        rows, exchanges = [], {}
+        for t in txns:
+            key = stock_key(t.isin or isin_by_symbol.get(t.symbol), t.symbol)
+            exchanges.setdefault(key, set()).add(t.exchange)
+            qty = Decimal(t.quantity)
+            buyback = str(t.trade_id).upper().startswith(BUYBACK_TRADE_ID)
+            rows.append(_NettingRow(
+                # Buyback tenders are never netted against same-day trades
+                key=f"{key}{BUYBACK_NETTING_SUFFIX}" if buyback else key, day=t.trade_date,
+                side=t.trade_type, qty=qty, amount=qty * Decimal(t.price),
+                stock=key, symbol=t.symbol,
+            ))
 
         holdings: dict[str, dict] = {}
         warnings: list[str] = []
@@ -288,32 +305,26 @@ class StockImportService:
                 self._apply_action(holdings, actions[next_action])
                 next_action += 1
 
-        for t in txns:
-            apply_actions_up_to(t.trade_date)
-            key = stock_key(t.isin or isin_by_symbol.get(t.symbol), t.symbol)
-            h = holdings.setdefault(key, _new_holding(t.symbol))
-            h["symbol"] = t.symbol          # latest symbol wins (handles renames)
-            h["exchanges"].add(t.exchange)
+        for n in net_same_day(rows):
+            apply_actions_up_to(n.day)
+            key = n.last.stock
+            h = holdings.setdefault(key, _new_holding(n.last.symbol))
+            h["symbol"] = n.last.symbol          # latest symbol wins (handles renames)
+            h["exchanges"] |= exchanges[key]
             h["isins"].add(key)
-            qty, price = Decimal(t.quantity), Decimal(t.price)
-            if t.trade_type == TradeType.BUY:
-                h["quantity"] += qty
-                h["cost"] += qty * price
-                continue
-
-            held = max(h["quantity"], Decimal("0"))
-            sell = min(qty, held)
-            if held > 0:
-                h["cost"] -= h["cost"] / held * sell
-            h["quantity"] -= sell
-            if qty - sell > _QTY_TOLERANCE:
-                warnings.append(M.OVERSOLD.format(
-                    symbol=t.symbol, sell_date=t.trade_date,
-                    sold=_plain(qty), held=_plain(held), quantity=_plain(qty - sell),
-                ))
+            if n.side == TradeType.BUY:
+                h["lots"].append([n.qty, n.amount / n.qty, n.day])
+            elif n.side is not None:
+                held = _quantity(h)
+                short = _take_fifo(h["lots"], n.qty)
+                if short > _QTY_TOLERANCE:
+                    warnings.append(M.OVERSOLD.format(
+                        symbol=n.last.symbol, sell_date=n.day,
+                        sold=_plain(n.qty), held=_plain(held), quantity=_plain(short),
+                    ))
         apply_actions_up_to(date.today())
 
-        open_positions = [h for h in holdings.values() if h["quantity"] > _QTY_TOLERANCE]
+        open_positions = [h for h in holdings.values() if _quantity(h) > _QTY_TOLERANCE]
         open_positions, merge_warnings = self._merge_unlinked_isins(open_positions)
         warnings += merge_warnings
 
@@ -322,13 +333,14 @@ class StockImportService:
         for h in open_positions:
             exchange = (PREFERRED_HOLDING_EXCHANGE if PREFERRED_HOLDING_EXCHANGE in h["exchanges"]
                         else sorted(h["exchanges"])[0])
+            quantity = _quantity(h)
             session.add(StockHolding(
                 account_id=account_id,
                 symbol=h["symbol"],
                 exchange=exchange,
                 company_name=None,
-                quantity=h["quantity"],
-                avg_buy_price=h["cost"] / h["quantity"],
+                quantity=quantity,
+                avg_buy_price=_cost(h) / quantity,
                 last_updated=today,
             ))
         session.flush()
@@ -337,7 +349,7 @@ class StockImportService:
     @staticmethod
     def _apply_action(holdings: dict[str, dict], action: CorporateActionEvent) -> None:
         h = holdings.get(action.old_isin)
-        if h is None or h["quantity"] <= _QTY_TOLERANCE:
+        if h is None or _quantity(h) <= _QTY_TOLERANCE:
             return
         if action.is_symbol_change:
             if action.new_symbol:
@@ -347,15 +359,18 @@ class StockImportService:
             StockImportService._apply_demerger(holdings, h, action)
             return
         if action.is_bonus:
-            # Whole bonus shares only (fractions are paid in cash); bonus shares cost nothing
-            h["quantity"] += (h["quantity"] * (action.multiplier - 1)).to_integral_value(rounding=ROUND_FLOOR)
+            # Whole bonus shares only (fractions are paid in cash). For tax they are
+            # a new lot with nil cost, acquired on the ex-date.
+            bonus = (_quantity(h) * (action.multiplier - 1)).to_integral_value(rounding=ROUND_FLOOR)
+            if bonus > 0:
+                h["lots"].append([bonus, Decimal("0"), action.ex_date])
         else:
-            h["quantity"] *= action.multiplier
+            for lot in h["lots"]:
+                lot[0] *= action.multiplier
+                lot[1] /= action.multiplier
         if action.is_merger:
             # Only whole shares convert; the cost of the fraction goes with the cash
-            whole = h["quantity"].to_integral_value(rounding=ROUND_FLOOR)
-            h["cost"] = h["cost"] * whole / h["quantity"] if h["quantity"] else Decimal("0")
-            h["quantity"] = whole
+            h["lots"] = _trim_fraction(h["lots"])
         if not action.new_isin or action.new_isin == action.old_isin:
             return
         del holdings[action.old_isin]
@@ -366,8 +381,7 @@ class StockImportService:
                 h["symbol"] = action.new_symbol
             holdings[action.new_isin] = h
         else:
-            target["quantity"] += h["quantity"]
-            target["cost"] += h["cost"]
+            _add_lots(target, h["lots"])
             target["exchanges"] |= h["exchanges"]
             target["isins"] |= h["isins"]
 
@@ -375,20 +389,20 @@ class StockImportService:
     def _apply_demerger(holdings: dict[str, dict], parent: dict, action: CorporateActionEvent) -> None:
         """
         Credit whole shares of the new company (fractions are paid in cash) and move
-        cost_share of the parent's cost to them. The parent keeps its quantity.
+        the published share of the parent's cost to them, lot by lot, keeping the
+        buy dates. The parent keeps its quantity.
         """
-        entitled = parent["quantity"] * action.multiplier
-        received = entitled.to_integral_value(rounding=ROUND_FLOOR)
         share = action.remaining_cost_share if action.remaining_cost_share is not None else action.cost_share
-        moved_cost = parent["cost"] * share
-        parent["cost"] -= moved_cost
-        if received <= 0:
-            return
+        new_lots = [[lot[0] * action.multiplier, lot[1] * share / action.multiplier, lot[2]]
+                    for lot in parent["lots"]]
+        for lot in parent["lots"]:
+            lot[1] *= 1 - share
         # Cost of the fractional entitlement goes with the cash paid for it
-        new_cost = moved_cost * (received / entitled)
+        new_lots = _trim_fraction(new_lots)
+        if not new_lots:
+            return
         child = holdings.setdefault(action.new_isin, _new_holding(action.new_symbol))
-        child["quantity"] += received
-        child["cost"] += new_cost
+        _add_lots(child, new_lots)
         child["exchanges"] |= parent["exchanges"]
         child["isins"].add(action.new_isin)
 
@@ -405,8 +419,7 @@ class StockImportService:
             if existing is None:
                 by_symbol[h["symbol"]] = h
                 continue
-            existing["quantity"] += h["quantity"]
-            existing["cost"] += h["cost"]
+            _add_lots(existing, h["lots"])
             existing["exchanges"] |= h["exchanges"]
             existing["isins"] |= h["isins"]
             warnings.append(CorporateActionMessages.UNLINKED_ISINS.format(
@@ -415,9 +428,54 @@ class StockImportService:
         return list(by_symbol.values()), warnings
 
 
+@dataclass(frozen=True)
+class _NettingRow:
+    key:    str        # netting key (the stock, or the stock plus a buyback marker)
+    day:    date
+    side:   str
+    qty:    Decimal
+    amount: Decimal
+    stock:  str        # holding key
+    symbol: str
+
+
+
 def _new_holding(symbol: str) -> dict:
-    return {"quantity": Decimal("0"), "cost": Decimal("0"), "exchanges": set(),
-            "isins": set(), "symbol": symbol}
+    # lots: [[quantity, unit cost, buy date], ...], oldest first
+    return {"lots": [], "exchanges": set(), "isins": set(), "symbol": symbol}
+
+
+def _quantity(h: dict) -> Decimal:
+    return sum((lot[0] for lot in h["lots"]), Decimal("0"))
+
+
+def _cost(h: dict) -> Decimal:
+    return sum((lot[0] * lot[1] for lot in h["lots"]), Decimal("0"))
+
+
+def _add_lots(h: dict, lots: list[list]) -> None:
+    h["lots"] = sorted(h["lots"] + lots, key=lambda lot: lot[2])
+
+
+def _take_fifo(lots: list[list], qty: Decimal) -> Decimal:
+    """Remove qty from the oldest lots; return the quantity that could not be covered."""
+    remaining = qty
+    while remaining > 0 and lots:
+        take = min(lots[0][0], remaining)
+        lots[0][0] -= take
+        remaining -= take
+        if lots[0][0] <= 0:
+            lots.pop(0)
+    return remaining
+
+
+def _trim_fraction(lots: list[list]) -> list[list]:
+    """Keep whole shares only (the fraction is paid in cash); every lot gives up its share."""
+    total = sum((lot[0] for lot in lots), Decimal("0"))
+    whole = total.to_integral_value(rounding=ROUND_FLOOR)
+    if whole == total or total <= 0:
+        return lots
+    return [[lot[0] * whole / total, lot[1], lot[2]] for lot in lots if whole > 0]
 
 
 def stock_key(isin: str | None, symbol: str) -> str:

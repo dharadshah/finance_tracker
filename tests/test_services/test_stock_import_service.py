@@ -188,7 +188,7 @@ def test_unknown_account_is_an_error(service, write_csv):
 
 # ── Holdings ──────────────────────────────────────────────────────────────────
 
-def test_holdings_use_average_cost(service, write_csv, session_factory):
+def test_holdings_use_fifo_cost(service, write_csv, session_factory):
     service.import_files([write_csv("h.csv", [
         row("INFY", "2025-04-02", "NSE", "buy", 10, 100, "1"),
         row("INFY", "2025-05-02", "NSE", "buy", 10, 200, "2"),
@@ -197,7 +197,9 @@ def test_holdings_use_average_cost(service, write_csv, session_factory):
         row("TCS", "2025-07-02", "NSE", "sell", 2, 3200, "5"),
     ])], account_id=11)
     h = holdings(session_factory)
-    assert h[("INFY", "NSE")] == (Decimal("15"), Decimal("150"))
+    # The sale uses the oldest shares: 5 x 100 + 10 x 200 remain
+    qty, avg = h[("INFY", "NSE")]
+    assert qty == Decimal("15") and round(avg, 2) == Decimal("166.67")
     assert ("TCS", "NSE") not in h
 
 
@@ -274,9 +276,9 @@ def test_split_with_isin_change_multiplies_quantity(service, write_csv, session_
     ])], account_id=11)
     assert s.success and not s.warnings
     qty, avg = holdings(session_factory)[("TATASTEEL", "NSE")]
-    # 70 split shares + 36 bought - 12 sold; cost of 7 x 880 is unchanged by the split
+    # 70 split shares (at 88) + 36 bought - 12 sold from the oldest (split) shares
     assert qty == Decimal("94")
-    assert round(avg, 2) == round((Decimal(7 * 880) + Decimal(36 * 110)) / 106, 2)
+    assert round(avg, 2) == round((Decimal(58 * 88) + Decimal(36 * 110)) / 94, 2)
 
 
 def test_bonus_without_isin_change(service, write_csv, session_factory):
@@ -287,7 +289,8 @@ def test_bonus_without_isin_change(service, write_csv, session_factory):
         row("INFY", "2023-05-02", "NSE", "buy", 10, 1400, "1"),
         row("INFY", "2024-06-02", "NSE", "sell", 15, 1500, "2"),
     ])], account_id=11)
-    assert holdings(session_factory)[("INFY", "NSE")] == (Decimal("5"), Decimal("700"))
+    # FIFO sells the 10 original shares, then 5 of the nil-cost bonus shares
+    assert holdings(session_factory)[("INFY", "NSE")] == (Decimal("5"), Decimal("0"))
 
 
 def test_unrecorded_isin_change_is_merged_with_warning(service, write_csv, session_factory):
@@ -452,3 +455,26 @@ def test_upgrade_action_key_keeps_rows_and_allows_several_demergers():
                                        multiplier=Decimal("1"), cost_share=Decimal(share)))
         s.commit()
         assert s.query(StockCorporateAction).count() == 5
+
+
+def test_same_day_sale_and_purchase_are_netted_like_zerodha(service, write_csv, session_factory):
+    # Sold 30 and bought 10 the same day: 10 are intraday, the delivery sale of 20
+    # uses the oldest shares, and the shares bought before that day are kept
+    s = service.import_files([write_csv("net.csv", [
+        row("BANKBARODA", "2022-09-06", "NSE", "buy", 20, 135, "1"),
+        row("BANKBARODA", "2024-10-25", "NSE", "buy", 20, 236, "2"),
+        row("BANKBARODA", "2026-09-03", "NSE", "sell", 30, 240, "3"),
+        row("BANKBARODA", "2026-09-03", "NSE", "buy", 10, 241, "4"),
+    ])], account_id=11)
+    assert not s.warnings
+    qty, avg = holdings(session_factory)[("BANKBARODA", "NSE")]
+    assert qty == Decimal("20") and avg == Decimal("236")
+
+
+def test_net_same_day_splits_intraday_from_delivery():
+    from finance_tracker.services.trade_netting import net_same_day
+    from finance_tracker.services.fifo_engine import Trade
+    from datetime import date as _date
+    day = _date(2023, 12, 13)
+    nets = net_same_day([Trade("TCS", day, 1, "sell", 17, 17 * 4150), Trade("TCS", day, 2, "buy", 2, 7000)])
+    assert len(nets) == 1 and nets[0].side == "sell" and nets[0].qty == 15 and nets[0].intraday_qty == 2

@@ -168,6 +168,8 @@ class AssetInput:
     label:        callable
     notes:        list[str] = field(default_factory=list)
     matches:      list[dict] = field(default_factory=list)
+    # Stocks: net same-day buys and sales first, as Zerodha does
+    net_intraday: bool = False
 
 
 class StockInputLoader:
@@ -226,6 +228,7 @@ class StockInputLoader:
             house={s: DIRECT_STOCKS_HOUSE for s in symbols},
             is_equity=lambda name: not NON_EQUITY_ETF.search(name),
             label=lambda name: name,
+            net_intraday=True,
         )
 
     @staticmethod
@@ -334,7 +337,7 @@ class PortfolioAnalysisService:
             data = self._loaders[asset].load(session, owner, repo)
             bench_src = Benchmark.SOURCES.get(benchmark, Benchmark.SOURCES[Benchmark.TOTAL])
             bench = PriceSeries(repo.load_history([bench_src["key"]])[bench_src["key"]])
-            fifo = run_fifo(data.trades, data.actions)
+            fifo = run_fifo(data.trades, data.actions, data.net_intraday)
             names = {data.display_name.get(l.key, l.key) for l in fifo.lots}
             histories = repo.load_history([data.series_keys[n] for n in names if n in data.series_keys],
                                           since=add_months(today, -CHANGE_LOOKBACK_MONTHS))
@@ -378,7 +381,7 @@ class PortfolioAnalysisService:
         with get_session() as session:
             repo = MarketDataRepository(session)
             data = self._loaders[asset].load(session, owner, repo)
-            fifo = run_fifo(data.trades, data.actions)
+            fifo = run_fifo(data.trades, data.actions, data.net_intraday)
             key = data.series_keys.get(name)
             points = repo.load_history([key], since=since).get(key, []) if key else []
         lots = [l for l in fifo.lots if data.display_name.get(l.key, l.key) == name]

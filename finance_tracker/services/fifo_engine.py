@@ -5,16 +5,21 @@ require. Ported from run_fifo() in Dhara_portfolio.py.
 Actions are applied at the start of their date, before that day's trades:
 - split:    every lot's quantity times the ratio, unit cost divided by it
 - rename:   lots move to another key (optionally with a ratio), e.g. an ISIN change
-- merge:    like rename, but only whole shares convert (fractions are paid in
-            cash, so the newest lots are trimmed)
+- merge:    like rename, but only whole shares convert (the fraction is paid in
+            cash; every lot gives up its share of it)
 - demerger: new lots in another key with the same buy dates, carrying
             cost_fraction of the cost; the parent keeps its units and the rest
             of the cost. Only whole new shares are credited.
+
+With net_intraday, a stock bought and sold on the same day is netted first
+(see trade_netting): the matched quantity is an intraday sale that does not
+touch older lots, and only the net quantity is a delivery buy or sale.
 """
 
 from dataclasses import dataclass, field
 from datetime import date
 
+from finance_tracker.services.trade_netting import net_same_day
 from finance_tracker.utils.dates import add_months
 
 _EPS = 1e-9
@@ -74,6 +79,7 @@ class Sale:
     proceeds:  float
     unmatched: bool
     buyback:   bool = False
+    intraday:  bool = False    # bought and sold on the same day
 
     @property
     def gain(self) -> float | None:
@@ -103,20 +109,36 @@ class FifoResult:
 
 
 def _trim_fraction(lots: list[list]) -> list[list]:
-    """Drop the fractional share from the newest lots (it is paid in cash)."""
-    frac = sum(l[0] for l in lots) % 1
-    for lot in reversed(lots):
-        if frac <= _EPS:
-            break
-        cut = min(frac, lot[0])
-        lot[0] -= cut
-        frac -= cut
-    return [l for l in lots if l[0] > _EPS]
+    """Keep whole shares only (the fraction is paid in cash); every lot gives up
+    its share of the fraction, so its cost leaves in proportion."""
+    total = sum(l[0] for l in lots)
+    whole = int(total + _EPS)
+    if total - whole <= _EPS:
+        return lots
+    return [[l[0] * whole / total, l[1], l[2]] for l in lots] if whole > 0 else []
 
 
-def run_fifo(trades: list[Trade], actions: list[FifoAction] | None = None) -> FifoResult:
+def net_intraday_trades(trades: list[Trade]) -> tuple[list[Trade], list[Sale]]:
+    """Delivery trades after same-day netting, plus the intraday sales. Buyback
+    tenders are never netted."""
+    plain = [t for t in trades if not t.buyback]
+    delivery = [t for t in trades if t.buyback]
+    intraday = []
+    for n in net_same_day(plain):
+        if n.intraday_qty > _EPS:
+            intraday.append(Sale(n.key, n.day, n.day, n.intraday_qty, n.intraday_cost,
+                                 n.intraday_proceeds, False, False, True))
+        if n.side is not None:
+            delivery.append(Trade(n.key, n.day, n.last.seq, n.side, n.qty, n.amount))
+    return delivery, intraday
+
+
+def run_fifo(trades: list[Trade], actions: list[FifoAction] | None = None,
+             net_intraday: bool = False) -> FifoResult:
     book: dict[str, list[list]] = {}          # key -> [[qty, unit_cost, buy_date], ...]
     result = FifoResult()
+    if net_intraday:
+        trades, result.sales = net_intraday_trades(trades)
 
     events = [(a.day, 0, i, a) for i, a in enumerate(actions or [])]
     events += [(t.day, 1, t.seq, t) for t in trades]

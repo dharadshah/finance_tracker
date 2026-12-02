@@ -29,6 +29,8 @@ DECIMAL_PLACES = "0.0001"
 TRADE_ID_MAX_LENGTH = 50          # stock_transactions.trade_id column
 EXTERNAL_TRADE_ID_HASH_CHARS = 16
 BUYBACK_TRADE_ID = "BUYBACK"      # prefix of buyback trade ids (tender offers via Console)
+# Appended to a stock's key so buyback tenders are not netted with same-day trades
+BUYBACK_NETTING_SUFFIX = "|buyback"
 
 
 class TradeType:
