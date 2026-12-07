@@ -112,4 +112,5 @@ class ToolRegistry:
             summary = tool.summarize(data)
         except Exception:       # noqa: BLE001 - a summary must never fail the tool
             summary = None
-        return ToolResult(json.dumps(data, default=str), summary=summary)
+        # compact JSON: the model reads it the same, and every round re-sends it
+        return ToolResult(json.dumps(data, default=str, separators=(",", ":")), summary=summary)

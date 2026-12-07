@@ -82,12 +82,20 @@ cd ..
 | `GROQ_API_KEY` | `gsk_...`                                 | Only needed when `LLM_PROVIDER=groq` |
 | `GROQ_MODEL`   | `openai/gpt-oss-120b`                     | Optional Groq model |
 | `STOCK_AGENT_WEB_SEARCH` | `true`                          | Stock Rebalance agent researches online with Anthropic's web search (your Anthropic organisation must allow it; set `false` to skip) |
-| `STOCK_AGENT_WEB_SEARCH_MAX_USES` | `12`                   | Most web searches per review or chat answer |
+| `STOCK_AGENT_WEB_SEARCH_MAX_USES` | `5`                    | Most web searches per review (each one adds pages of results to every later request) |
+| `STOCK_AGENT_CHAT_WEB_SEARCH_MAX_USES` | `2`               | Most web searches per chat answer on the Stock Rebalance page (0 = none) |
 
 The database and tables are created automatically on first start (`init_db()`), and
 new tables added by later versions are created the same way.
 
 ### AI provider
+
+Credit usage: every request uses automatic prompt caching (`ANTHROPIC_AUTO_CACHE` in
+`constants/llm.py`), so the parts an agent re-sends each round (tools, instructions,
+earlier tool results and web pages) are read from cache at a fraction of the input
+price. Tool results are sent as compact JSON. Token use per answer is logged
+("Anthropic usage") and shown under the Stock Rebalance report. The cheapest levers are
+fewer web searches (settings below) and `ANTHROPIC_MODEL=claude-haiku-5-5`.
 
 The advisor chats and the Rebalance report use Anthropic Claude by default
 (`LLM_PROVIDER=anthropic`). Create an API key at https://console.anthropic.com

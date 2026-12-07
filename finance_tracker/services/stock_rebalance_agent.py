@@ -129,12 +129,13 @@ def parse_report_json(text: str) -> dict:
     return data
 
 
-def web_search_spec() -> list[dict]:
-    """The web search server tool, or nothing when turned off in .env."""
-    if not settings.stock_agent_web_search:
+def web_search_spec(max_uses: int | None = None) -> list[dict]:
+    """The web search server tool, or nothing when turned off in .env (or max_uses is 0)."""
+    max_uses = settings.stock_agent_web_search_max_uses if max_uses is None else max_uses
+    if not settings.stock_agent_web_search or max_uses <= 0:
         return []
     return [{"type": WEB_SEARCH_TOOL_TYPE, "name": WEB_SEARCH_TOOL_NAME,
-             "max_uses": settings.stock_agent_web_search_max_uses,
+             "max_uses": max_uses,
              "user_location": {"type": "approximate", "country": WEB_SEARCH_COUNTRY}}]
 
 
@@ -224,6 +225,7 @@ class StockRebalanceAgent(_StockAgentBase):
             "prices_refreshed": StockToolName.REFRESH_PRICES in reply.tools_used,
             "web_searches": list(reply.web_searches),
             "search_results": list(reply.sources),
+            "usage": dict(reply.usage),
             "warnings": warnings + report.get("warnings", []),
         })
         logger.info("Stock rebalance agent done: steps %s, %d searches", reply.tools_used, len(reply.web_searches))
@@ -384,6 +386,12 @@ class ReportBuilder:
 # -- chat ----------------------------------------------------------------------------------
 
 class StockRebalanceChat(_StockAgentBase):
+
+    def __init__(self, client: LLMClient | None = None, today: Callable[[], date] = date.today,
+                 data_factory: Callable[[str, float | None], StockRebalanceData] | None = None,
+                 web_search: list[dict] | None = None):
+        super().__init__(client, today, data_factory, web_search if web_search is not None
+                         else web_search_spec(settings.stock_agent_chat_web_search_max_uses))
 
     def chat(self, owner: str, history: list[ChatTurn], cancel: CancelToken | None = None) -> AdvisorReply:
         BaseAdvisorChat._validate(history)

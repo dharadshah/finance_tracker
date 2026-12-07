@@ -405,3 +405,47 @@ def test_task_tells_the_agent_to_reinvest_sale_proceeds(data):
     assert "reinvests the proceeds" in client.calls[0]["messages"][0]["content"]
     agent.generate_report("Dhara", reinvest_sales=False)
     assert "keeps the proceeds" in client.calls[1]["messages"][0]["content"]
+
+
+def test_requests_use_prompt_caching_and_usage_is_added_up(monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
+    claude = get_llm_client()
+    usage1 = NS(input_tokens=100, output_tokens=50, cache_creation_input_tokens=9000, cache_read_input_tokens=0,
+                server_tool_use=NS(web_search_requests=2))
+    usage2 = NS(input_tokens=40, output_tokens=900, cache_creation_input_tokens=3000, cache_read_input_tokens=9000,
+                server_tool_use=None)
+    tool = NS(type="tool_use", id="t1", name=StockToolName.GET_CASH, input={})
+    replies = iter([Stream([], NS(stop_reason="tool_use", content=[tool], usage=usage1)),
+                    Stream([NS(type="content_block_delta", delta=NS(type="text_delta", text="Done."))],
+                           NS(stop_reason="end_turn", content=[], usage=usage2))])
+    calls = []
+
+    def stream(**kw):
+        calls.append(kw)
+        return next(replies)
+
+    monkeypatch.setattr(claude._client.messages, "stream", stream)
+    from finance_tracker.services.advisor_tools.base import AdvisorTool, ToolRegistry
+
+    class Cash(AdvisorTool):
+        name = StockToolName.GET_CASH
+        input_schema = {"type": "object", "properties": {}}
+
+        def run(self, args):
+            return {"cash": 1}
+
+    reply = claude.complete_with_tools("sys", [{"role": "user", "content": "go"}], ToolRegistry([Cash()]),
+                                       max_tokens=4000)
+    assert all(c["extra_body"] == {"cache_control": {"type": "ephemeral"}} for c in calls)
+    assert reply.usage == {"input_tokens": 140, "output_tokens": 950, "cache_creation_input_tokens": 12000,
+                           "cache_read_input_tokens": 9000, "web_search_requests": 2, "requests": 2}
+    assert calls[1]["messages"][-1]["content"][0]["content"] == '{"cash":1}'      # compact JSON
+
+
+def test_chat_searches_less_than_the_review(monkeypatch):
+    from finance_tracker.services.stock_rebalance_agent import web_search_spec
+    monkeypatch.setattr(settings, "stock_agent_web_search", True)
+    assert web_search_spec()[0]["max_uses"] == settings.stock_agent_web_search_max_uses
+    assert StockRebalanceChat(FakeClient("x"))._web_search[0]["max_uses"] == settings.stock_agent_chat_web_search_max_uses
+    assert web_search_spec(0) == []

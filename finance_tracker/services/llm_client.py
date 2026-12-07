@@ -24,6 +24,7 @@ from finance_tracker.services.advisor_tools.base import ToolRegistry
 from finance_tracker.services.agent_events import AgentEvent, EventSink, emit
 from finance_tracker.services.cancellation import CancelToken, OperationCancelled
 from finance_tracker.constants.llm import (
+    ANTHROPIC_AUTO_CACHE,
     ANTHROPIC_MAX_TOKENS,
     ANTHROPIC_SERVER_TOOL_USE,
     ANTHROPIC_STOP_MAX_TOKENS,
@@ -31,6 +32,8 @@ from finance_tracker.constants.llm import (
     ANTHROPIC_STOP_TOOL_USE,
     ANTHROPIC_WEB_SEARCH_RESULT,
     MAX_SOURCES_KEPT,
+    USAGE_FIELDS,
+    WEB_SEARCH_REQUESTS,
     GROQ_FINISH_LENGTH,
     GROQ_REASONING_EFFORT,
     LLM_TIMEOUT_SECONDS,
@@ -61,6 +64,22 @@ class LLMReply:
     truncated:  bool = False     # the answer stopped at the token limit
     web_searches: list[str] = field(default_factory=list)    # queries the provider searched
     sources:    list[dict] = field(default_factory=list)     # {url, title, page_age} of the results
+    usage:      dict = field(default_factory=dict)           # tokens over all rounds (see USAGE_FIELDS)
+
+
+def add_usage(total: dict, final) -> None:
+    """Add one response's token counts (and web searches) to a running total."""
+    usage = getattr(final, "usage", None)
+    if usage is None:
+        return
+    for name in USAGE_FIELDS:
+        value = getattr(usage, name, None)
+        if isinstance(value, int):
+            total[name] = total.get(name, 0) + value
+    searches = getattr(getattr(usage, "server_tool_use", None), WEB_SEARCH_REQUESTS, None)
+    if isinstance(searches, int):
+        total[WEB_SEARCH_REQUESTS] = total.get(WEB_SEARCH_REQUESTS, 0) + searches
+    total["requests"] = total.get("requests", 0) + 1
 
 
 class LLMClient(ABC):
@@ -107,6 +126,8 @@ class AnthropicLLMClient(LLMClient):
         text, model, final = self._stream(system, messages, max_tokens, cancel)
         reply = self._reply(text, model)
         reply.truncated = self._truncated(final)
+        add_usage(reply.usage, final)
+        logger.info("Anthropic usage: %s", reply.usage)
         return reply
 
     def complete_with_tools(self, system: str, messages: list[dict], tools: ToolRegistry,
@@ -122,6 +143,7 @@ class AnthropicLLMClient(LLMClient):
         used: list[str] = []
         searches: list[str] = []
         sources: dict[str, dict] = {}
+        usage: dict = {}
         text, model = "", self.model
         for round_no in range(max_rounds + 1):
             extra: dict = {"tools": tools.specs() + list(server_tools or [])}
@@ -133,6 +155,7 @@ class AnthropicLLMClient(LLMClient):
             text, model, final = self._stream(system, conversation, max_tokens, cancel,
                                               on_event=on_event, **extra)
             self._collect_searches(final, searches, sources)
+            add_usage(usage, final)
             stop = getattr(final, "stop_reason", None) if final is not None else None
             if stop == ANTHROPIC_STOP_PAUSE_TURN:
                 # a long web search paused the turn: send it back unchanged so the model continues
@@ -162,6 +185,8 @@ class AnthropicLLMClient(LLMClient):
         reply.truncated = self._truncated(final)
         reply.web_searches = searches
         reply.sources = list(sources.values())[:MAX_SOURCES_KEPT]
+        reply.usage = usage
+        logger.info("Anthropic usage over %s request(s): %s", usage.get("requests", 0), usage)
         return reply
 
     @staticmethod
@@ -217,6 +242,7 @@ class AnthropicLLMClient(LLMClient):
                 system=system,
                 messages=messages,
                 max_tokens=max(max_tokens, ANTHROPIC_MAX_TOKENS),
+                extra_body=ANTHROPIC_AUTO_CACHE,
                 **extra,
             ) as stream:
                 for event in stream:

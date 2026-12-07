@@ -46,6 +46,12 @@ export const STOCK_REBALANCE_TEXT = {
   NONE: 'None',
   NOT_SET: 'not set',
   NO_TARGET: 'no target',
+  USAGE: 'tokens',
+  REQUESTS: 'model requests',
+  INPUT: 'input',
+  CACHED: 'read from cache',
+  CACHE_WRITE: 'written to cache',
+  OUTPUT: 'output (incl. thinking)',
 }
 
 // The agent's plan, in order; optional steps are skipped when not needed

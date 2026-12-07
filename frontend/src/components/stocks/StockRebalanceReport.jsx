@@ -276,6 +276,11 @@ export default function StockRebalanceReport({ report }) {
       <Section r={report} />
       <div className="text-xs text-gray-400 mt-4">
         Report {fmtDate(report.report_date)} | steps: {report.agent_steps.length} tool calls, {num(report.web_searches.length, 0)} web searches
+        {report.usage?.requests > 0 && (
+          <> | {T.USAGE}: {num(report.usage.requests, 0)} {T.REQUESTS}, {T.INPUT} {num(report.usage.input_tokens || 0, 0)},
+            {' '}{T.CACHED} {num(report.usage.cache_read_input_tokens || 0, 0)}, {T.CACHE_WRITE} {num(report.usage.cache_creation_input_tokens || 0, 0)},
+            {' '}{T.OUTPUT} {num(report.usage.output_tokens || 0, 0)}</>
+        )}
       </div>
     </div>
   )

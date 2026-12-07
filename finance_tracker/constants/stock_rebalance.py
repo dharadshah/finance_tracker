@@ -30,7 +30,8 @@ PERFORMANCE_PERIODS = ("1 Month", "3 Months", "6 Months", "1 Year", "3 Years")
 
 WEB_SEARCH_TOOL_TYPE = "web_search_20250305"
 WEB_SEARCH_TOOL_NAME = "web_search"
-DEFAULT_WEB_SEARCH_MAX_USES = 12
+DEFAULT_WEB_SEARCH_MAX_USES = 5          # per review; each search adds pages of results to the input
+DEFAULT_CHAT_WEB_SEARCH_MAX_USES = 2     # per chat answer
 WEB_SEARCH_COUNTRY = "IN"
 
 
@@ -315,12 +316,15 @@ STOCK_REBALANCE_BASE_PROMPT = (
 )
 
 STOCK_REBALANCE_RUN_STEPS = (
-    "\nThis is a full portfolio review. Work in this order, calling the tools yourself:\n"
-    "1. get_stock_portfolio and get_sector_allocation.\n"
+    "\nThis is a full portfolio review. Work in this order, calling the tools yourself. Every "
+    "request re-sends all earlier results, so call tools that do not depend on each other together "
+    "in one turn, and do not call a tool twice for the same data:\n"
+    "1. get_stock_portfolio and get_sector_allocation together.\n"
     "2. If prices are stale, refresh_stock_prices, then get_stock_portfolio again.\n"
-    "3. get_stock_performance, get_stock_tax_position and get_investable_cash.\n"
-    "4. Research with web_search (when offered): market conditions, then the holdings and sectors "
-    "that matter most for the decisions.\n"
+    "3. get_stock_performance, get_stock_tax_position and get_investable_cash together.\n"
+    "4. Research with web_search (when offered), within its limit: one search on market conditions, "
+    "then only the holdings and sectors where the result changes a decision (a reduce, sell or buy "
+    "candidate). Do not search for every holding.\n"
     "5. Write the report.\n"
 )
 

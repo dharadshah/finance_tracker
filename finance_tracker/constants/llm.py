@@ -23,6 +23,13 @@ ANTHROPIC_STOP_PAUSE_TURN = "pause_turn"
 ANTHROPIC_SERVER_TOOL_USE = "server_tool_use"          # content block: a web search the model ran
 ANTHROPIC_WEB_SEARCH_RESULT = "web_search_tool_result"  # content block: its results
 MAX_SOURCES_KEPT = 60                                  # web results remembered per answer
+# Automatic prompt caching: the API caches the request prefix (tools, system, messages) and
+# moves the cache point forward each round, so an agent's growing conversation is re-read from
+# cache at a fraction of the input price instead of being billed in full every round.
+ANTHROPIC_AUTO_CACHE = {"cache_control": {"type": "ephemeral"}}
+# Token counts kept from each response (usage); web searches are billed per search
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+WEB_SEARCH_REQUESTS = "web_search_requests"
 # Ask for Claude's summarized thinking (current models omit it by default). Used by
 # agents that show their thinking on the page.
 ANTHROPIC_SUMMARIZED_THINKING = {"type": "adaptive", "display": "summarized"}

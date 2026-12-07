@@ -2,7 +2,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
 from finance_tracker.constants.llm import DEFAULT_ANTHROPIC_MODEL, DEFAULT_GROQ_MODEL, DEFAULT_PROVIDER
-from finance_tracker.constants.stock_rebalance import DEFAULT_WEB_SEARCH_MAX_USES
+from finance_tracker.constants.stock_rebalance import DEFAULT_CHAT_WEB_SEARCH_MAX_USES, DEFAULT_WEB_SEARCH_MAX_USES
 
 
 class Settings(BaseSettings):
@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     # Stock Rebalance agent: research online with Anthropic's web search tool
     stock_agent_web_search: bool = True
     stock_agent_web_search_max_uses: int = DEFAULT_WEB_SEARCH_MAX_USES
+    stock_agent_chat_web_search_max_uses: int = DEFAULT_CHAT_WEB_SEARCH_MAX_USES
 
     @property
     def is_development(self) -> bool:
