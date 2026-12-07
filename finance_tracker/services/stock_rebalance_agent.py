@@ -29,6 +29,9 @@ from finance_tracker.constants.stock_rebalance import (
     AGENT_MAX_TOOL_ROUNDS,
     ASSESSMENTS,
     CASH_NOTE,
+    KEEP_SALES_NOTE,
+    REINVEST_SALES_NOTE,
+    SALE_GROUPS,
     CHAT_MAX_TOKENS,
     CHAT_MAX_TOOL_ROUNDS,
     REPORT_MAX_TOKENS,
@@ -193,14 +196,17 @@ class _StockAgentBase:
 class StockRebalanceAgent(_StockAgentBase):
 
     def generate_report(self, owner: str, cash: float | None = None, cancel: CancelToken | None = None,
-                        on_event: EventSink | None = None) -> dict:
+                        on_event: EventSink | None = None, reinvest_sales: bool = True) -> dict:
+        """reinvest_sales: the proceeds of recommended reductions and sales are invested again in
+        the same deployment plan (otherwise kept as cash)."""
         """Raises AdvisorError (setup), AdvisorCancelled, AdvisorUnavailableError (LLM call failed)
         or StockRebalanceError (reply unusable)."""
         data = self._data_factory(owner, cash)
         data.holdings()                                   # no holdings: stop before calling the model
         system = system_prompt(owner, self._today(), STOCK_REBALANCE_RUN_STEPS) + STOCK_REBALANCE_REPORT_SCHEMA
         task = STOCK_REBALANCE_RUN_TASK.format(
-            owner=owner, cash_note=CASH_NOTE.format(cash=f"{cash:,.0f}") if cash else "")
+            owner=owner, cash_note=CASH_NOTE.format(cash=f"{cash:,.0f}") if cash else "",
+            sales_note=REINVEST_SALES_NOTE if reinvest_sales else KEEP_SALES_NOTE)
         warnings: list[str] = []
         logger.info("Stock rebalance agent started (owner=%s, cash=%s)", owner, cash)
         reply = self._call(system, [{"role": ChatRole.USER, "content": task}], stock_review_tools(data),
@@ -210,7 +216,7 @@ class StockRebalanceAgent(_StockAgentBase):
             raise StockRebalanceError(M.CUT_OFF.format(limit=REPORT_MAX_TOKENS))
         if not reply.tools_used:
             raise StockRebalanceError(M.NO_TOOL_CALLS)
-        report = ReportBuilder(data, self._today()).build(parse_report_json(reply.text), cash)
+        report = ReportBuilder(data, self._today()).build(parse_report_json(reply.text), cash, reinvest_sales)
         report.update({
             "owner": owner,
             "model": reply.model,
@@ -231,7 +237,7 @@ class ReportBuilder:
         self._data = data
         self._today = today
 
-    def build(self, raw: dict, cash: float | None) -> dict:
+    def build(self, raw: dict, cash: float | None, reinvest_sales: bool = True) -> dict:
         portfolio = self._data.portfolio()
         sectors = self._data.sectors()
         try:
@@ -269,8 +275,9 @@ class ReportBuilder:
         actions = {}
         raw_actions = _dict(raw.get("actions"))
         for group in ACTION_GROUPS:
-            actions[group] = [{"symbol": _text(a.get("symbol")).upper(), "reason": _text(a.get("reason"))}
+            actions[group] = [self._action(a, group, held, warnings)
                               for a in _list(raw_actions.get(group)) if isinstance(a, dict) and _text(a.get("symbol"))]
+        sale_proceeds = round(sum(a.get("est_proceeds") or 0 for g in SALE_GROUPS for a in actions[g]), 2)
 
         return {
             "report_date": self._today.isoformat(),
@@ -300,7 +307,10 @@ class ReportBuilder:
                 "date": _opt(t.get("date")),
             } for t in _list(raw.get("market_trends")) if isinstance(t, dict) and _text(t.get("point"))],
             "actions": actions,
-            "deployment_plan": self._deployment(_dict(raw.get("deployment_plan")), cash, held, warnings),
+            "deployment_plan": self._deployment(_dict(raw.get("deployment_plan")), cash, held, warnings,
+                                                sale_proceeds if reinvest_sales else 0.0),
+            "reinvest_sales": reinvest_sales,
+            "sale_proceeds": sale_proceeds,
             "risks_and_questions": [t for t in (_text(x) for x in _list(raw.get("risks_and_questions"))) if t],
             "sources": [{"title": _opt(s.get("title")), "url": _opt(s.get("url")), "date": _opt(s.get("date"))}
                         for s in _list(raw.get("sources")) if isinstance(s, dict) and _opt(s.get("url"))],
@@ -308,7 +318,31 @@ class ReportBuilder:
         }
 
     @staticmethod
-    def _deployment(raw: dict, cash: float | None, held: dict, warnings: list[str]) -> dict:
+    def _action(a: dict, group: str, held: dict, warnings: list[str]) -> dict:
+        """One recommended action; reductions and sales get their shares and estimated proceeds
+        at the tracker's latest price."""
+        out = {"symbol": _text(a.get("symbol")).upper(), "reason": _text(a.get("reason"))}
+        if group not in SALE_GROUPS:
+            return out
+        h = held.get(out["symbol"])
+        quantity = _num(a.get("quantity"))
+        if h is None:
+            return out
+        if group == "sell" and not quantity:
+            quantity = h["quantity"]                     # a full exit when no number is given
+        if not quantity or quantity <= 0:
+            return out
+        quantity = int(quantity)
+        if quantity > h["quantity"]:
+            warnings.append(M.SELL_CAPPED.format(symbol=out["symbol"], held=f"{h['quantity']:g}"))
+            quantity = int(h["quantity"])
+        out.update(quantity=quantity, price=h["price"], price_date=h["price_date"],
+                   est_proceeds=round(quantity * (h["price"] or 0), 2))
+        return out
+
+    @staticmethod
+    def _deployment(raw: dict, cash: float | None, held: dict, warnings: list[str],
+                    sale_proceeds: float = 0.0) -> dict:
         lines = []
         for line in _list(raw.get("lines")):
             if not isinstance(line, dict):
@@ -329,9 +363,16 @@ class ReportBuilder:
                           "quantity": quantity, "price": price, "price_date": price_date,
                           "limit_price": _num(line.get("limit_price")), "amount": amount,
                           "reason": _text(line.get("reason")), "new_stock": h is None})
-        available = cash if cash else _num(raw.get("cash_available"))
+        if cash or sale_proceeds:
+            available = round((cash or 0) + sale_proceeds, 2)
+        else:
+            available = _num(raw.get("cash_available"))
         total = round(sum(line["amount"] or 0 for line in lines), 2)
+        if sale_proceeds and not lines:
+            warnings.append(M.NOT_REINVESTED.format(amount=f"{sale_proceeds:,.0f}"))
         return {
+            "cash_entered": cash,
+            "sale_proceeds": sale_proceeds,
             "cash_available": available,
             "lines": lines,
             "total": total,

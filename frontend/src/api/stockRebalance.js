@@ -12,8 +12,8 @@ export async function saveStockPlanSettings(owner, baselineAmount) {
   return res.data
 }
 
-export function streamStockRebalance(owner, cash, onEvent, signal) {
-  return streamAgent(STOCK_REBALANCE_API.STREAM(owner, cash), onEvent, signal)
+export function streamStockRebalance(owner, cash, reinvestSales, onEvent, signal) {
+  return streamAgent(STOCK_REBALANCE_API.STREAM(owner, cash, reinvestSales), onEvent, signal)
 }
 
 // opts: { signal, requestId } so the chat panel's Stop button can abort the request

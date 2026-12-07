@@ -160,6 +160,7 @@ class StockToolMessages:
 ASSESSMENTS = ("Strong Buy Candidate", "Accumulate", "Hold", "Watch", "Reduce", "Exit Candidate")
 DEFAULT_ASSESSMENT = "Hold"
 ACTION_GROUPS = ("buy", "hold", "reduce", "sell", "watchlist")
+SALE_GROUPS = ("reduce", "sell")          # actions that raise money
 
 
 class StockRebalanceMessages:
@@ -178,6 +179,9 @@ class StockRebalanceMessages:
                          "only. Enable web search for your Anthropic organisation, or set "
                          "STOCK_AGENT_WEB_SEARCH=false to skip it.")
     BAD_BASELINE = "The baseline must be a positive amount, or empty to use the current portfolio value."
+    NOT_REINVESTED = ("The review recommends selling (about Rs {amount}) but planned no purchases with the "
+                      "proceeds. Ask the chat where to reinvest them, or run the review again.")
+    SELL_CAPPED = "{symbol}: the sale was limited to the {held} shares held."
     PRICE_CHANGED = "Deployment plan: used the tracker's latest price for {symbol} instead of the agent's."
 
 
@@ -270,7 +274,13 @@ STOCK_REBALANCE_BASE_PROMPT = (
 
     "Money to invest (get_investable_cash): an amount the investor entered for this review is the "
     "budget. Without one, the pending reinvestment is information only: say how it could be used, "
-    "do not assume it will be invested. Deploy into the most underfunded sectors first after "
+    "do not assume it will be invested. Sale proceeds: when the investor reinvests them (the task "
+    "says so), every reduce or sell you recommend must come with where the money goes: give the "
+    "number of shares to sell, add the estimated proceeds (shares x latest price) to the money to "
+    "deploy, and plan the purchases in the same deployment plan, so the investor can sell and buy "
+    "on the same day. Prefer underfunded sectors and quality holdings already owned; keep part as "
+    "cash only with a stated reason. When the investor keeps sale proceeds as cash, say so in the "
+    "plan. Deploy into the most underfunded sectors first after "
     "comparing opportunities, in whole shares at the latest price from the tools (give its date), "
     "with estimated cost and remaining cash. Suggest limit orders rather than market orders. Do not "
     "split money equally without a reason, and do not invest everything just because it is "
@@ -334,8 +344,8 @@ Reply with one JSON object only (no text before or after it, no code fences), in
   "actions": {
     "buy":       [{"symbol": "NSE symbol", "reason": "..."}],
     "hold":      [{"symbol": "...", "reason": "..."}],
-    "reduce":    [{"symbol": "...", "reason": "... including the tax effect"}],
-    "sell":      [{"symbol": "...", "reason": "... including the tax effect"}],
+    "reduce":    [{"symbol": "...", "quantity": 0, "reason": "... including the tax effect"}],
+    "sell":      [{"symbol": "...", "quantity": 0, "reason": "... including the tax effect"}],
     "watchlist": [{"symbol": "...", "reason": "..."}]
   },
   "deployment_plan": {
@@ -351,13 +361,18 @@ Rules for the JSON:
 - Review every holding in stock_reviews (ETFs briefly). Numbers you would repeat from the tools
   (values, weights, gaps, returns) are added by the app from the same tools; do not restate them.
 - deployment_plan.lines empty when no money is to be invested; quantities are whole shares.
+- reduce and sell: quantity is one whole number of shares (not a range). When sale proceeds are
+  reinvested, deployment_plan.cash_available includes them and the lines spend them.
 - Every url must come from your web searches; leave market_trends and sources empty without them.
 """
 
 STOCK_REBALANCE_RUN_TASK = (
-    "Run a complete stock portfolio review for {owner} and write the JSON report.{cash_note}"
+    "Run a complete stock portfolio review for {owner} and write the JSON report.{cash_note}{sales_note}"
 )
 CASH_NOTE = " The investor has Rs {cash} available to invest for this review."
+REINVEST_SALES_NOTE = (" The investor reinvests the proceeds of any reduction or sale you recommend "
+                       "immediately: plan where that money goes in the deployment plan.")
+KEEP_SALES_NOTE = " The investor keeps the proceeds of any reduction or sale as cash for now."
 
 STOCK_REBALANCE_CHAT_RULES = (
     "\nThis is a conversation. Answer the question asked, calling only the tools you need. For a "

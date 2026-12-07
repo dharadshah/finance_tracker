@@ -2,8 +2,9 @@
 import { REBALANCE_TEXT } from './mutualFunds'
 
 export const STOCK_REBALANCE_API = {
-  STREAM: (owner, cash) =>
-    `/api/stocks/rebalance/stream?owner=${encodeURIComponent(owner)}${cash ? `&cash=${encodeURIComponent(cash)}` : ''}`,
+  STREAM: (owner, cash, reinvestSales) =>
+    `/api/stocks/rebalance/stream?owner=${encodeURIComponent(owner)}&reinvest_sales=${reinvestSales ? 'true' : 'false'}`
+    + (cash ? `&cash=${encodeURIComponent(cash)}` : ''),
   SETTINGS: '/stocks/rebalance/settings',
   CHAT: '/stocks/rebalance/chat',
 }
@@ -28,6 +29,13 @@ export const STOCK_REBALANCE_TEXT = {
   BASELINE_FAILED: 'Could not save the baseline.',
   CASH: 'Cash to invest now (Rs)',
   CASH_HINT: 'Optional. Used for the deployment plan of this review only.',
+  REINVEST: 'Reinvest sale proceeds now',
+  REINVEST_HINT: 'Money from any reduce or sell goes into the same deployment plan.',
+  SELL_SHARES: 'shares, about',
+  CASH_ENTERED: 'Cash entered',
+  SALE_PROCEEDS: 'From sales',
+  TO_DEPLOY: 'Total to deploy',
+  PROCEEDS_KEPT: 'Sale proceeds kept as cash (reinvest was off)',
   PENDING: 'Pending reinvestment (tracker)',
   PRICES_REFRESHED: 'Prices were refreshed first.',
   PRICES_NOT_REFRESHED: 'Prices were current, no refresh needed.',

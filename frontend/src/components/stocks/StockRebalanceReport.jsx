@@ -163,7 +163,13 @@ function Actions({ r }) {
           {r.actions[g.key]?.length ? (
             <ul className="space-y-2">
               {r.actions[g.key].map((a, i) => (
-                <li key={i} className="text-sm"><span className="font-medium">{a.symbol}</span>: {a.reason}</li>
+                <li key={i} className="text-sm">
+                  <span className="font-medium">{a.symbol}</span>
+                  {a.quantity != null && (
+                    <span className="font-medium"> ({a.quantity} {T.SELL_SHARES} {inr(a.est_proceeds)})</span>
+                  )}
+                  : {a.reason}
+                </li>
               ))}
             </ul>
           ) : <div className="text-sm opacity-70">{T.NONE}</div>}
@@ -177,8 +183,11 @@ function Deployment({ r }) {
   const d = r.deployment_plan
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-4">
-        <Stat label="Cash available" value={d.cash_available ? inr(d.cash_available) : T.NONE} />
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <Stat label={T.CASH_ENTERED} value={d.cash_entered ? inr(d.cash_entered) : T.NONE} />
+        <Stat label={T.SALE_PROCEEDS} value={inr(d.sale_proceeds || 0)}
+              sub={!r.reinvest_sales && r.sale_proceeds ? `${T.PROCEEDS_KEPT}: ${inr(r.sale_proceeds)}` : null} />
+        <Stat label={T.TO_DEPLOY} value={d.cash_available ? inr(d.cash_available) : T.NONE} />
         <Stat label="Planned" value={inr(d.total)} />
         <Stat label="Remaining cash" value={d.remaining_cash == null ? '-' : inr(d.remaining_cash)} />
       </div>

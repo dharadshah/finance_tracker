@@ -19,7 +19,7 @@ const toAmount = (text) => {
   return Number.isFinite(v) && v > 0 ? v : null
 }
 
-function PlanControls({ owner, cash, setCash, disabled }) {
+function PlanControls({ owner, cash, setCash, reinvest, setReinvest, disabled }) {
   const [baseline, setBaseline] = useState('')
   const [pending, setPending] = useState(null)
   const [note, setNote] = useState(null)
@@ -75,6 +75,11 @@ function PlanControls({ owner, cash, setCash, disabled }) {
           className="w-full mt-1 text-sm border border-gray-200 rounded-lg px-3 py-1.5"
         />
         <div className="text-xs text-gray-400 mt-1">{T.CASH_HINT}</div>
+        <label className="flex items-center gap-2 mt-2 text-xs text-gray-700">
+          <input type="checkbox" checked={reinvest} onChange={(e) => setReinvest(e.target.checked)} disabled={disabled} />
+          {T.REINVEST}
+        </label>
+        <div className="text-xs text-gray-400">{T.REINVEST_HINT}</div>
       </div>
       <div>
         <div className="text-xs font-medium text-gray-600">{T.PENDING}</div>
@@ -87,6 +92,7 @@ function PlanControls({ owner, cash, setCash, disabled }) {
 export default function StockRebalancePage() {
   const { owner } = useOwner()
   const [cash, setCash] = useState('')
+  const [reinvest, setReinvest] = useState(true)
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -117,7 +123,7 @@ export default function StockRebalancePage() {
     setNow(start)
     setFinishedAt(null)
     try {
-      await streamStockRebalance(owner, toAmount(cash), (event) => {
+      await streamStockRebalance(owner, toAmount(cash), reinvest, (event) => {
         setProgress((p) => applyAgentEvent(p, event))
         if (event.type === AGENT_EVENT.REPORT) setReport(event.report)
         else if (event.type === AGENT_EVENT.ERROR) setError(event.detail || T.FAILED)
@@ -156,7 +162,8 @@ export default function StockRebalancePage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-5 gap-6 items-start">
         <div className="xl:col-span-3 min-w-0">
-          <PlanControls key={owner} owner={owner} cash={cash} setCash={setCash} disabled={loading} />
+          <PlanControls key={owner} owner={owner} cash={cash} setCash={setCash}
+                        reinvest={reinvest} setReinvest={setReinvest} disabled={loading} />
 
           {error && <div className="mb-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>}
           {loading && <p className="text-xs text-gray-500 mb-3">{T.RUNNING}</p>}

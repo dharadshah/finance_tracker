@@ -83,11 +83,13 @@ def put_settings(payload: PlanSettingsIn, owner: str = DEFAULT_OWNER):
 
 @router.post("/stream")
 async def stream_review(http_request: Request, owner: str = DEFAULT_OWNER,
-                        cash: float | None = Query(None, gt=0)):
-    """Full review by the stock rebalance agent. cash: money to invest for this review."""
+                        cash: float | None = Query(None, gt=0), reinvest_sales: bool = True):
+    """Full review by the stock rebalance agent. cash: money to invest for this review;
+    reinvest_sales: plan purchases with the proceeds of recommended sales (else keep them as cash)."""
     return stream_agent(
         http_request,
-        lambda token, on_event: StockRebalanceAgent().generate_report(owner, cash, token, on_event),
+        lambda token, on_event: StockRebalanceAgent().generate_report(owner, cash, token, on_event,
+                                                                       reinvest_sales=reinvest_sales),
         _map_error,
     )
 

@@ -298,6 +298,9 @@ All imports are duplicate-safe, so re-importing an overlapping file is harmless.
     review, market trends, actions, deployment plan, risks and sources). Every figure on
     the page (values, weights, sector gaps, returns, whole-share amounts) is filled in by
     the app from the same tools, not copied from the model's text.
+  - Reinvest sale proceeds now (on by default): every reduce or sell comes with a number of
+    shares; the app values them at the latest price and adds the money to the deployment
+    plan, which says where it goes. Turn it off to keep the proceeds as cash.
   - The progress panel shows each step, the searches and Claude's thinking; Stop ends it.
   - The chat on the right is the same agent. Data-changing tools are offered only when
     your message asks (for example "refresh prices", "move SIYSIL to Consumer sector").

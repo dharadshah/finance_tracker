@@ -334,17 +334,18 @@ def test_stream_api_sends_progress_then_the_report(monkeypatch):
     from finance_tracker.services.agent_events import AgentEvent
     seen = {}
 
-    def fake(self, owner, cash, token, on_event):
-        seen.update(owner=owner, cash=cash)
+    def fake(self, owner, cash, token, on_event, reinvest_sales=True):
+        seen.update(owner=owner, cash=cash, reinvest=reinvest_sales)
         on_event(AgentEvent(AgentEventType.TOOL_STARTED, tool="get_stock_portfolio"))
         on_event(AgentEvent(AgentEventType.THINKING, text="Checking "))
         on_event(AgentEvent(AgentEventType.THINKING, text="sectors"))
         return {"owner": owner, "summary": {"overview": "ok"}}
 
     monkeypatch.setattr(router.StockRebalanceAgent, "generate_report", fake)
-    r = TestClient(app).post("/api/stocks/rebalance/stream", params={"owner": "Dhara", "cash": 25000})
+    r = TestClient(app).post("/api/stocks/rebalance/stream",
+                             params={"owner": "Dhara", "cash": 25000, "reinvest_sales": "false"})
     lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
-    assert seen == {"owner": "Dhara", "cash": 25000.0}
+    assert seen == {"owner": "Dhara", "cash": 25000.0, "reinvest": False}
     assert [x["type"] for x in lines] == ["tool_started", "thinking", "report"]
     assert lines[1]["text"] == "Checking sectors" and lines[2]["report"]["summary"]["overview"] == "ok"
 
@@ -354,10 +355,53 @@ def test_stream_api_reports_errors(monkeypatch):
     from finance_tracker.api.main import app
     from finance_tracker.api.routers import stock_rebalance as router
 
-    def fail(self, owner, cash, token, on_event):
+    def fail(self, owner, cash, token, on_event, reinvest_sales=True):
         raise StockRebalanceError("The agent's reply did not contain a JSON report.")
 
     monkeypatch.setattr(router.StockRebalanceAgent, "generate_report", fail)
     r = TestClient(app).post("/api/stocks/rebalance/stream", params={"owner": "Dhara"})
     line = json.loads(r.text.strip().splitlines()[-1])
     assert line == {"type": "error", "status": 502, "detail": "The agent's reply did not contain a JSON report."}
+
+
+SALE_RAW = {
+    "actions": {"reduce": [{"symbol": "PREMIERENE", "quantity": "10", "reason": "Overweight"}],
+                "sell": [{"symbol": "LTM", "reason": "Thesis broken"}]},
+    "deployment_plan": {"lines": [{"symbol": "HDFCBANK", "quantity": 15, "price": 800}]},
+}
+
+
+def test_sale_proceeds_are_added_to_the_money_to_deploy(data):
+    r = ReportBuilder(data, TODAY).build(SALE_RAW, 5000.0, reinvest_sales=True)
+    reduce, sell = r["actions"]["reduce"][0], r["actions"]["sell"][0]
+    assert reduce["quantity"] == 10 and reduce["est_proceeds"] == 8500.0      # 10 x 850 (tracker price)
+    assert sell["quantity"] == 5 and sell["est_proceeds"] == 20000.0          # no number: the whole holding
+    d = r["deployment_plan"]
+    assert r["sale_proceeds"] == 28500.0 and d["sale_proceeds"] == 28500.0
+    assert d["cash_available"] == 33500.0 and d["total"] == 12000.0 and d["remaining_cash"] == 21500.0
+
+
+def test_sale_proceeds_kept_as_cash_when_reinvest_is_off(data):
+    d = ReportBuilder(data, TODAY).build(SALE_RAW, 5000.0, reinvest_sales=False)["deployment_plan"]
+    assert d["sale_proceeds"] == 0.0 and d["cash_available"] == 5000.0
+
+
+def test_warns_when_sales_are_not_reinvested(data):
+    raw = {"actions": SALE_RAW["actions"], "deployment_plan": {"lines": []}}
+    r = ReportBuilder(data, TODAY).build(raw, None, reinvest_sales=True)
+    assert any("planned no purchases" in w for w in r["warnings"])
+
+
+def test_sale_larger_than_the_holding_is_capped(data):
+    raw = {"actions": {"reduce": [{"symbol": "LTM", "quantity": 50}]}}
+    r = ReportBuilder(data, TODAY).build(raw, None)
+    assert r["actions"]["reduce"][0]["quantity"] == 5 and any("limited to the 5" in w for w in r["warnings"])
+
+
+def test_task_tells_the_agent_to_reinvest_sale_proceeds(data):
+    client = FakeClient(json.dumps(RAW))
+    agent = StockRebalanceAgent(client, today=lambda: TODAY, data_factory=lambda o, c: data, web_search=[])
+    agent.generate_report("Dhara")
+    assert "reinvests the proceeds" in client.calls[0]["messages"][0]["content"]
+    agent.generate_report("Dhara", reinvest_sales=False)
+    assert "keeps the proceeds" in client.calls[1]["messages"][0]["content"]
