@@ -1,7 +1,8 @@
 """
 Seed script: records known stock splits and bonuses (KNOWN_CORPORATE_ACTIONS in
 constants/corporate_actions.py) and rebuilds stock holdings.
-Safe to run multiple times: skips actions that already exist.
+Safe to run multiple times: adds missing actions and updates the multiplier, cost
+share and notes of existing ones when the constants changed.
 
 Run with the backend stopped:
     poetry run python scripts/seed_corporate_actions.py
@@ -28,13 +29,22 @@ def seed() -> None:
     init_db()
     if upgrade_action_key(engine):
         print("Corporate actions table upgraded: one row per new company in a demerger")
-    added = skipped = 0
+    added = updated = skipped = 0
     with get_session() as session:
-        existing = {(r.old_isin, r.ex_date, r.new_isin)
+        existing = {(r.old_isin, r.ex_date, r.new_isin): r
                     for r in session.execute(select(StockCorporateAction)).scalars()}
         for action in KNOWN_CORPORATE_ACTIONS:
-            if (action["old_isin"], action["ex_date"], action.get("new_isin")) in existing:
-                skipped += 1
+            row = existing.get((action["old_isin"], action["ex_date"], action.get("new_isin")))
+            if row is not None:
+                multiplier = Decimal(action["multiplier"])
+                cost_share = Decimal(action["cost_share"]) if action.get("cost_share") else None
+                if (Decimal(row.multiplier) != multiplier or row.notes != action.get("notes")
+                        or (row.cost_share is None) != (cost_share is None)
+                        or (cost_share is not None and Decimal(row.cost_share) != cost_share)):
+                    row.multiplier, row.cost_share, row.notes = multiplier, cost_share, action.get("notes")
+                    updated += 1
+                else:
+                    skipped += 1
                 continue
             session.add(StockCorporateAction(**{
                 **action,
@@ -43,7 +53,7 @@ def seed() -> None:
             }))
             added += 1
         account_ids = session.execute(select(StockTransaction.account_id).distinct()).scalars().all()
-    print(f"Corporate actions added: {added}, already present: {skipped}")
+    print(f"Corporate actions added: {added}, updated: {updated}, already present: {skipped}")
 
     service = StockImportService()
     for account_id in account_ids:

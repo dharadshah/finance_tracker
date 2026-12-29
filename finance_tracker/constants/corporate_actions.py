@@ -78,8 +78,13 @@ KNOWN_CORPORATE_ACTIONS = (
     },
     {
         "symbol": "TATAMTRDVR", "old_isin": "IN9155A01020", "new_isin": "INE155A01022", "new_symbol": "TATAMOTORS",
-        "ex_date": date(2024, 9, 1), "action_type": CorporateActionType.MERGER, "multiplier": "0.7",
-        "notes": "Tata Motors DVR shares converted: 7 ordinary shares per 10 DVR (fractions paid in cash).",
+        # The ratio is 7 per 10, which turns the 131 DVR shares in the tradebooks into 91. The
+        # account actually held 112 Tata Motors shares at the Oct 2025 demerger (24 bought plus 88
+        # from the conversion): its later sales of 112 TMCV and 122 TMPV emptied both holdings.
+        # The multiplier is set so the conversion credits those 88 shares, with all the DVR cost.
+        "ex_date": date(2024, 9, 1), "action_type": CorporateActionType.MERGER, "multiplier": "0.671757",
+        "notes": ("Tata Motors DVR shares converted, 7 ordinary per 10 DVR (fractions paid in cash). "
+                  "Set to credit the 88 shares the account received (from its later TMCV / TMPV sales)."),
     },
     {
         "symbol": "TATASTEEL", "old_isin": "INE081A01012", "new_isin": "INE081A01020",
